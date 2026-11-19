@@ -255,6 +255,9 @@ export default defineConfigWithTheme<ThemeConfig>({
   // Locale-independent only. Everything that differs per page or per language
   // (canonical, OGP, keywords, JSON-LD) is emitted from transformHead below.
   head: [
+    ['link', { rel: 'icon', href: '/favicon.ico', sizes: '32x32' }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
+    ['link', { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' }],
     // Google Fonts — Orbitron (logo wordmark), IBM Plex Sans (body/headings), IBM Plex Mono (metrics/code)
     ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
     ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
