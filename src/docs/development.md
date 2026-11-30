@@ -30,6 +30,8 @@ brew install cmake
 brew install llvm@18  # Version 18 required for consistent formatting
 brew install mysql-client@8.4
 brew install icu4c
+brew install readline
+brew install pkg-config
 
 # Create symlinks to use LLVM 18 by default
 # IMPORTANT: This ensures consistent code formatting with CI

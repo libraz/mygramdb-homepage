@@ -30,6 +30,8 @@ brew install cmake
 brew install llvm@18  # バージョン 18 が必要（一貫したフォーマットのため）
 brew install mysql-client@8.4
 brew install icu4c
+brew install readline
+brew install pkg-config
 
 # LLVM 18 をデフォルトで使用するためのシンボリックリンクを作成
 # 重要: CI と一貫したコードフォーマットを保証するため

@@ -110,7 +110,7 @@ sudo apt-get install -y pkg-config libmysqlclient-dev libicu-dev zlib1g-dev libr
 ```
 
 ```bash [macOS]
-brew install cmake mysql-client@8.4 icu4c pkg-config
+brew install cmake mysql-client@8.4 icu4c readline pkg-config
 ```
 
 :::
