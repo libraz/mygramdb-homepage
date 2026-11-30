@@ -33,7 +33,7 @@ const copy = computed(() =>
         connections: '接続数', mysqlQps: 'MySQL QPS', mygramdbQps: 'MygramDB QPS',
         documents: 'ドキュメント数', index: 'インデックス', documentsText: 'ドキュメント+テキスト', rss: 'RSS合計', perMillion: '100万件あたり',
         exact: '一致',
-        concurrentNote: `クエリ: "algorithm"、接続数ごとに${benchmark.run.concurrentDurationSeconds}秒。`,
+        concurrentNote: `クエリ: "${benchmark.run.concurrentQuery}"、接続数ごとに${benchmark.run.concurrentDurationSeconds}秒。`,
         chartNote: '棒の長さはグラフ内の最大値に対する割合です。小さな値にも表示用の最小幅があるため、正確な値と速度比は表を参照してください。',
         memoryNote: `Docker Desktopには${benchmark.run.dockerMemoryGiB} GiBを割り当て、コンテナからは${benchmark.run.containerMemoryGiB} GiBが利用可能でした。`
       }
@@ -58,7 +58,7 @@ const copy = computed(() =>
         connections: 'Connections', mysqlQps: 'MySQL QPS', mygramdbQps: 'MygramDB QPS',
         documents: 'Documents', index: 'Index', documentsText: 'Documents + Text', rss: 'Total RSS', perMillion: 'Per 1M docs',
         exact: 'exact',
-        concurrentNote: `Query: "algorithm", ${benchmark.run.concurrentDurationSeconds} seconds per connection level.`,
+        concurrentNote: `Query: "${benchmark.run.concurrentQuery}", ${benchmark.run.concurrentDurationSeconds} seconds per connection level.`,
         chartNote: 'Bars are scaled to the largest value in each chart, with a minimum visible width for small values. Use the tables for exact values and speedup ratios.',
         memoryNote: `Docker Desktop was allocated ${benchmark.run.dockerMemoryGiB} GiB; ${benchmark.run.containerMemoryGiB} GiB was visible to the containers.`
       }

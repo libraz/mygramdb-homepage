@@ -11,6 +11,8 @@
     "queryCache": "disabled",
     "iterations": 200,
     "warmup": 5,
+    "concurrencyLevels": [1, 2, 4, 8, 16],
+    "concurrentQuery": "algorithm",
     "concurrentDurationSeconds": 10,
     "host": "Apple M5 Max",
     "hostCores": 18,
@@ -277,8 +279,7 @@
     "indexMb": 152,
     "documentsGb": 1.78,
     "processRssGb": 3.41,
-    "perMillionDocumentsGb": 3.1,
-    "verifyTextOffRssMb": 813
+    "perMillionDocumentsGb": 3.1
   },
   "summary": {
     "medianSpeedup": 8.9,
