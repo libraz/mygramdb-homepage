@@ -5,7 +5,8 @@
 //   --info <file>        TCP `INFO` reply captured from MygramDB right after that pass
 //   --conditions <file>  JSON with the run conditions no output records (see REQUIRED_CONDITIONS)
 //   --verify-off <file>  optional: the same script's JSON from a verify_text: off pass;
-//                        adds each consistency query's unverified MygramDB count
+//                        adds each consistency query's unverified MygramDB count and
+//                        requires conditions.verifyOffMethod, copied to run
 //   --out <file>         snapshot to write, e.g. src/data/benchmark-v1.14.0.json
 //
 // The script refuses a run with a failed query, a missing condition, or a snapshot
@@ -57,6 +58,9 @@ const info = parseInfo(fs.readFileSync(args.info, 'utf-8'))
 
 for (const [key, type] of Object.entries(REQUIRED_CONDITIONS)) {
   if (typeof conditions[key] !== type) fail(`conditions.${key} must be a ${type}.`)
+}
+if (off && typeof conditions.verifyOffMethod !== 'string') {
+  fail('conditions.verifyOffMethod must say how the --verify-off pass was produced.')
 }
 if (conditions.verifyText !== 'all') {
   fail('The published memory figures are for verify_text: all; pass that run as --bench.')
@@ -214,7 +218,8 @@ const snapshot = {
     hostMemoryGiB: host.memory_gb,
     docker: host.docker,
     dockerMemoryGiB: conditions.dockerMemoryGiB,
-    containerMemoryGiB: conditions.containerMemoryGiB
+    containerMemoryGiB: conditions.containerMemoryGiB,
+    ...(off ? { verifyOffMethod: conditions.verifyOffMethod } : {})
   },
   baseline: {
     innodbBufferPoolGiB: round(Number(mysql.innodb_buffer_pool_size) / 1024 ** 3, 1),
