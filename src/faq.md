@@ -32,17 +32,29 @@ Add MygramDB as a search replica. The [reproducible benchmark](/benchmarks) comp
 
 ### Can I speed up MySQL FULLTEXT without changing my application?
 
-MygramDB leaves MySQL writes in place, but it uses its own TCP and HTTP search APIs. Change the application's search path to call MygramDB; existing MySQL FULLTEXT SQL queries do not become faster automatically. See [Quick Start](/) for setup.
+MygramDB leaves MySQL writes in place, but it uses its own TCP and HTTP search APIs. Change the application's search path to call MygramDB; existing MySQL FULLTEXT SQL queries do not become faster automatically. See [Getting Started](/docs/getting-started) for setup.
 
 ## Alternatives
 
 ### Should I use a distributed search engine instead of MygramDB?
 
-See [Comparison](/comparison) for a detailed breakdown. In short: choose MygramDB if your data fits in RAM and you want simple MySQL/MariaDB integration. Choose a distributed search engine if you need search across multiple nodes, data too large for one node's RAM, or advanced analytics and aggregation features.
+| Your situation | Better fit |
+| --- | --- |
+| The data lives in MySQL or MariaDB and fits in one node's RAM | MygramDB |
+| The index must span multiple nodes, or the data is too large for one node's RAM | Distributed search engine |
+| You need advanced analytics and aggregation | Distributed search engine |
+
+See [Comparison](/comparison) for a detailed breakdown.
 
 ### How does MygramDB compare to a standalone search server?
 
-A standalone search server indexes the documents that your application or a connector sends to it. MygramDB reads MySQL or MariaDB binlogs to maintain its index, so the application does not send documents anywhere. A standalone server fits when the data does not live in MySQL or MariaDB, or when its feature set matches your search requirements better. Compare current features, deployment requirements, and license terms.
+| | Standalone search server | MygramDB |
+| --- | --- | --- |
+| How documents reach the index | Your application or a connector sends them | Read from the MySQL or MariaDB binlog; the application sends nothing |
+| Data sources | Any | MySQL and MariaDB only |
+| Fits when | The data lives elsewhere, or its feature set matches your search requirements better | The data already lives in MySQL or MariaDB |
+
+Compare current features, deployment requirements, and license terms before choosing.
 
 ## Features and Limitations
 
@@ -72,7 +84,7 @@ Yes. Use `SORT _score DESC` to rank results by BM25 relevance. IDF and TF are co
 
 ### Can MygramDB scale horizontally?
 
-MygramDB does not shard an index across nodes. Multiple full replicas can serve search traffic behind a load balancer, but each holds the whole index and needs its own replication configuration, including a distinct `REPLICATION_SERVER_ID`. Route traffic only to ready instances. If the data does not fit in one node's RAM, partition the source data across separately indexed tables or instances and route or combine queries in the application.
+MygramDB does not shard an index across nodes. Multiple full replicas can serve search traffic behind a load balancer, but each holds the whole index and needs its own replication configuration, including a distinct `replication.server_id`. Route traffic only to ready instances. If the data does not fit in one node's RAM, partition the source data across separately indexed tables or instances and route or combine queries in the application.
 
 Capacity depends on document size and filters. The published benchmark used about {{ VERIFY_ALL_PER_MILLION_GB }} GB per million documents with `verify_text: all`; measure your own data and leave room for indexing and maintenance before choosing a node size.
 
@@ -117,12 +129,9 @@ MygramDB links against [CRoaring](https://github.com/RoaringBitmap/CRoaring), wh
 
 ### How are posting lists encoded?
 
-`OPTIMIZE` chooses delta-encoded lists for sparse terms and Roaring bitmaps for dense terms. Inserts also convert lists that exceed 4,096 entries to Roaring. Memory usage depends on the document-ID distribution:
+As delta-encoded arrays for sparse terms and Roaring bitmaps for dense terms; the table under [How are Roaring bitmaps used?](#how-are-roaring-bitmaps-used) gives the switching rules. Delta encoding turns increasing DocIDs such as `[1000, 1002, 1005]` into `[1000, 2, 3]` and stores each delta as a `uint32_t`. Roaring bitmaps use run-length containers for consecutive ranges and bitmap containers for scattered dense regions.
 
-1. **Delta encoding**: Monotonically increasing DocIDs become deltas. For example, `[1000, 1002, 1005]` becomes `[1000, 2, 3]`; the current representation stores each delta as a `uint32_t`.
-2. **Roaring bitmap compression**: Dense postings use Roaring's container optimization — run-length encoding for consecutive ranges, bitmap containers for scattered dense regions.
-
-There is no fixed compression ratio across datasets. Measure index memory with your own content and see the [published memory breakdown](/docs/architecture#memory-layout).
+Memory usage depends on the document-ID distribution, so there is no fixed compression ratio across datasets. Measure index memory with your own content and see the [published memory breakdown](/docs/architecture#memory-layout).
 
 ## Replication and Data Sync
 
@@ -146,7 +155,9 @@ MygramDB detects connection loss and retries the configured endpoint. On reconne
 
 ### How does MygramDB handle ALTER TABLE?
 
-MygramDB validates relevant DDL events from the binlog, including `CREATE INDEX` and `DROP INDEX`. `TRUNCATE TABLE` clears the affected index. Dropping or renaming a configured table, renaming another table onto its name, or making an incompatible change to a configured primary-key, text-source, or filter column stops replication before its GTID advances. If the configured primary-key column no longer has a single-column `PRIMARY KEY` or `UNIQUE` index, validation fails and replication stops. On a configured `DROP TABLE`, the existing index is retained while replication is stopped; it is no longer current. Fix the schema or configuration, then run `SYNC` to rebuild the table.
+An `ALTER TABLE` that does not touch configured columns continues after a warning. An incompatible change to a configured primary-key, text-source, or filter column stops replication before its GTID advances, as do dropping or renaming a configured table and removing the single-column `PRIMARY KEY` or `UNIQUE` index behind a configured primary key. `TRUNCATE TABLE` clears the affected index.
+
+After a stop, the existing index is retained but is no longer current. Fix the schema or configuration, then run `SYNC` to rebuild the table. [DDL Operations](/docs/replication#ddl-operations) lists each statement with its recovery.
 
 ### How are deletes handled in the index?
 
@@ -156,7 +167,9 @@ Immediate removal. When a DELETE event arrives via binlog, the document's n-gram
 
 ### What happens on crash? Is there a WAL?
 
-No WAL. MygramDB uses snapshot-based persistence:
+No WAL. MygramDB uses snapshot-based persistence.
+
+<DocDiagram name="persistence-cycle" alt="The in-memory index, document store, and current GTID position are written together to a snapshot file on disk through a temporary file and a rename. Recovery runs DUMP LOAD and then replays the binlog from the saved GTID. There is no write-ahead log." />
 
 1. Periodic or manual `DUMP SAVE` writes the index state with its GTID position. Scheduled dumps have timestamped filenames.
 2. If `dump.load_on_startup: true`, startup tries `dump.dir/default_filename`, not the newest timestamped dump. On success, replication resumes from the dump's GTID. Set `replication.start_from: snapshot` for this mode.
@@ -174,7 +187,7 @@ Dump settings:
 
 ### What happens when memory reaches the hard limit?
 
-MygramDB monitors memory usage via health check endpoints but does not enforce the hard limit by rejecting queries or stopping replication. If the index grows beyond available RAM, the OS-level OOM killer can terminate the process. Size the server for the full dataset plus headroom. The measured reference is ~{{ VERIFY_ALL_PER_MILLION_GB }}GB per million documents with `verify_text: all`; monitor `/health/detail` or Prometheus metrics for memory usage trends.
+MygramDB reports memory usage but does not enforce the hard limit by rejecting queries or stopping replication. If the index grows beyond available RAM, the OS-level OOM killer can terminate the process. Size the server for the full dataset plus headroom (the measured reference is ~{{ VERIFY_ALL_PER_MILLION_GB }}GB per million documents with `verify_text: all`; see [How much memory does MygramDB need?](#how-much-memory-does-mygramdb-need)), and watch the trend in `/health/detail` or the Prometheus metrics.
 
 ## Protocol and Security
 
@@ -200,9 +213,15 @@ In multi-database deployments, qualify the route as `/tables/app_db.articles/sea
 
 ### Is there TLS or authentication?
 
-MygramDB has no native TLS; terminate TLS at a reverse proxy or load balancer when needed. The MySQL replication connection supports SSL/TLS for secure binlog transfer.
+| Surface | Protection |
+| --- | --- |
+| Client connections (TCP and HTTP) | No native TLS; terminate TLS at a reverse proxy or load balancer |
+| MySQL replication connection | SSL/TLS for the binlog transfer |
+| Administrative TCP commands | `AUTH <token>` on each connection when `api.admin_token` is set |
+| HTTP `GET /config`, `GET /replication/status`, `POST /optimize` | `Authorization: Bearer <token>` on each request when `api.admin_token` is set |
+| Search endpoints | Listener bind address and `network.allow_cidrs` |
 
-Administrative TCP commands require `AUTH <token>` on each connection when `api.admin_token` is set. HTTP `GET /config`, `GET /replication/status`, and `POST /optimize` require `Authorization: Bearer <token>` on each request. Without authentication, TCP `INFO` omits its `# Replication` section and `/metrics` omits the `mygramdb_replication_` metrics. Search endpoints are controlled by the listener bind address and `NETWORK_ALLOW_CIDRS`; keep the service on a private network or behind a reverse proxy or firewall.
+Without authentication, TCP `INFO` omits its `# Replication` section and `/metrics` omits the `mygramdb_replication_` metrics. Keep the service on a private network or behind a reverse proxy or firewall.
 
 ## Deployment and Monitoring
 
@@ -263,7 +282,7 @@ Development started in November 2025. MygramDB is used in production on a high-t
 
 ### How do I migrate from MySQL FULLTEXT to MygramDB?
 
-Keep MySQL as your primary database, deploy MygramDB alongside, and route search queries to its API. Build the initial index with `SYNC` or `replication.auto_initial_snapshot`; later changes are applied from the binlog. See [Quick Start](/) or [Comparison — Migration Path](/comparison#migration-path).
+Keep MySQL as your primary database, deploy MygramDB alongside, and route search queries to its API. Build the initial index with `SYNC` or `replication.auto_initial_snapshot`; later changes are applied from the binlog. See [Getting Started](/docs/getting-started) or [Comparison — Migration Path](/comparison#migration-path).
 
 ---
 
