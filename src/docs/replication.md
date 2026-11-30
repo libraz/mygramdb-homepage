@@ -103,7 +103,7 @@ and decodes as part of an ordinary row event.
 
 ### Source and table validation
 
-MygramDB validates the source before building a snapshot and repeats the checks on every reconnect. It also validates each configured table at startup and after DDL that affects it. A failure stops replication with the listed code.
+With replication enabled, startup checks the source and each configured table before it restores a dump or opens the listeners. The reader repeats the source checks on every reconnect, and a table is checked again after DDL that affects it. A failure stops with the listed code.
 
 | Requirement | Refusal |
 | --- | --- |
@@ -116,6 +116,14 @@ MygramDB validates the source before building a snapshot and repeats the checks 
 
 When checking a MySQL source for replica status, MygramDB runs `SHOW REPLICA STATUS`; the replication account therefore needs `REPLICATION CLIENT`. MariaDB's check uses `gtid_slave_pos` and does not need that extra query privilege.
 
+To run the same source and table checks against the live source without starting the server, use `--check-source`:
+
+```bash
+mygramdb -c config.yaml --check-source
+```
+
+The command validates the configuration, connects to the source once, checks the server requirements, then checks each configured table. When everything passes it prints `Source meets the requirements` and exits 0. A server requirement failure is reported alone. Otherwise it writes one diagnostic per failing table to stderr, in configuration order, in the form `[<code description> (<code>)] <message>`. The first diagnostic matches the one startup reports and sets the exit status (see [MygramDB exits during startup](#startup-exit)). With replication disabled it skips the requirement checks and exits 0. See the [Configuration Guide](/docs/configuration) for the other command-line flags.
+
 Each monitored table's `primary_key` must have its own single-column `PRIMARY KEY` or `UNIQUE NOT NULL` constraint.
 
 - A nullable single-column unique key is refused with `2012`.
@@ -127,6 +135,12 @@ On MariaDB, a column using old-format `TIME(n)`, `DATETIME(n)`, or `TIMESTAMP(n)
 Name matching follows the source's `lower_case_table_names`. With `0`, database and table names in both row events and DDL must match configured names byte-for-byte. With any other value, both paths match ASCII case-insensitively.
 
 Snapshot loading, `SYNC`, and binlog ingestion enforce the same document limits in bytes: primary keys 1 MiB, 1,000 filters per document, filter names 1 KiB, string filter values 64 KiB, and normalized and original text 16 MiB each. An over-limit row fails the initial load or `SYNC`; during replication the error is reported without advancing the GTID position.
+
+### Session statement time limit {#session-statement-limit}
+
+A statement time limit on the source can cut off the snapshot `SELECT`. Every source connection therefore runs `SET SESSION max_execution_time = 0` on MySQL or `SET SESSION max_statement_time = 0` on MariaDB, which affects only that session. If the source refuses the statement, the connection stays open and MygramDB logs `session_statement_limit_not_lifted` with the native error number.
+
+A limit that is still enforced (MySQL `3024`, MariaDB `1969`) is reported as `2001`, with a hint to exempt the account from the source or proxy limit. Automatic loading gives up on the table after this error. Exempt the account, then run `SYNC <table>`.
 
 ### Create Replication User
 
@@ -169,9 +183,16 @@ FLUSH PRIVILEGES;
 
 MygramDB supports **manual snapshot synchronization** to control read load on the MySQL source during startup.
 
-At startup, the initial index comes from one of three places: a dump file restored with `dump.load_on_startup`, an automatic initial snapshot with `auto_initial_snapshot`, or a `SYNC` that you run later. A dump that fails validation falls back to an initial snapshot from MySQL even when `auto_initial_snapshot` is false.
+With replication enabled, startup runs in this order:
 
-<DocDiagram name="startup-initial-index" alt="At startup MygramDB first checks dump.load_on_startup. If set, it restores the dump file, validates it against the source, and replays the binlog from the saved GTID; an invalid dump falls back to an initial snapshot from MySQL, and a restore that cannot catch up keeps serving restored data as not_ready. Otherwise auto_initial_snapshot decides between an automatic initial snapshot and starting empty until SYNC is run. Both snapshot paths then follow the binlog from the snapshot GTID and serve searches once ready." />
+1. Check the source and the configured tables.
+2. Restore a dump, if `dump.load_on_startup` is set and the dump is usable.
+3. Open the TCP and HTTP listeners.
+4. Load the tables that still have no data. This happens in the background when `auto_initial_snapshot` is `true`, or when a requested startup dump was not restored (unreadable, failed validation, or written for another source). Otherwise the tables wait for a `SYNC` or `DUMP LOAD` that you run.
+
+Reads of a table without initial data return `6029` (HTTP 503) until it is loaded. The server logs `server_listening` when the listeners open and `server_ready` once every configured table has data. Use `/health/ready` or the `readiness` field of `INFO` for the current verdict.
+
+<DocDiagram name="startup-initial-index" alt="At startup MygramDB checks the source and tables, then restores the dump file if dump.load_on_startup is set: it validates the dump against the source and replays the binlog from the saved GTID, waiting up to 60 seconds, and an invalid dump is skipped. It then opens the TCP and HTTP listeners. If auto_initial_snapshot is true or a requested dump was not restored, each uninitialized table is loaded in the background, one at a time, with retries for source errors 2000, 2002 and 2004 and a give-up state that logs startup_load_abandoned. Otherwise reads return 6029 until SYNC or DUMP LOAD loads the table. Once every table has data the server is ready." />
 
 ### Configuration
 
@@ -214,13 +235,21 @@ replication:
 
 When automatic startup snapshots are enabled, use `start_from: "snapshot"` for both single-table and multi-table deployments.
 
+The loader runs after the listeners open. It loads each uninitialized table in configuration order, one at a time, as an ordinary `SYNC`. While one runs, an operator `SYNC`, `DUMP SAVE`, `DUMP LOAD`, `OPTIMIZE`, or `REPLICATION START` returns `4011`; retry once the attempt ends.
+
+The loader retries source failures `2000`, `2002`, and `2004`. The first retry comes after 5 seconds, and each further wait doubles up to 300 seconds. Only failures after the snapshot `SELECT` was sent count against the table, and the fifth one ends automatic loading of that table. A permanent failure ends it at once. A table the loader gives up on stays at `6029`, the process keeps running, and the log records `startup_load_abandoned` at error level with the table, error code, and message. Fix the cause, then run `SYNC <table>`.
+
+Initial load and `SYNC` failures keep the classified source error code, with the load stage added to the message. `5009` is reserved for failures inside the loader itself.
+
 Manual sync avoids unexpected MySQL load at startup. You choose when the read happens, for example during off-peak hours, and can monitor progress or cancel it.
 
 ### Multi-table and Multi-database Snapshot Consistency
 
 Every table has an effective identity of `<database>.<table>`. If all configured tables are in one database, bare names such as `articles` remain accepted. When the configuration spans two or more databases, use qualified names in `SYNC`, `SEARCH`, and all client APIs.
 
-When replication is enabled and more than one table is configured, all configured tables are read in one `START TRANSACTION WITH CONSISTENT SNAPSHOT`. MySQL captures a shared conservative GTID lower bound before that transaction; a short interval of changes may be replayed idempotently. MariaDB records the exact binlog position of the snapshot and converts it to a GTID with `BINLOG_GTID_POS`.
+Each table takes its own consistent snapshot with `START TRANSACTION WITH CONSISTENT SNAPSHOT`. On MySQL the snapshot starts from the conservative GTID lower bound read just before the transaction opens, so a short interval of changes may be replayed idempotently. On MariaDB it starts from the exact binlog position of the snapshot, converted to a GTID with `BINLOG_GTID_POS`.
+
+A table counts as initialized once its snapshot, replay, and catch-up are complete. While several tables load, they can briefly represent different source positions. With replication enabled, an active `SYNC` makes reads of every configured table return `6029`, because it uses the shared reader.
 
 ## Replication Start Options
 
@@ -398,6 +427,8 @@ semantics. Use a plain date/time literal with the configured
 `mysql.datetime_timezone`; trailing `Z` or numeric offsets in a filter value
 are rejected.
 
+A required-filter value that cannot be converted to the declared type, such as `value: "abc"` for `type: int`, is rejected with `1004`. The check runs when the configuration loads, under `mygramdb -t`, and under `CONFIG VERIFY`, and it does not connect to the source.
+
 ### TABLE_MAP metadata
 
 MygramDB reads each column's `TABLE_MAP` type metadata before it decides whether the table is configured, so row widths can be determined for every streamed table. An unknown or unsizeable type therefore stops the reader with `2017`, even for an unconfigured table. The event stays at the last applied GTID, so reconnecting alone meets it again.
@@ -425,8 +456,8 @@ flag (`LOG_EVENT_IGNORABLE_F`). Without that flag, replication stops with
 
 ### Automatic Validation
 
-- Checks GTID mode on startup
-- Clear error messages if not configured
+- Checks the server requirements and each configured table on startup, before the listeners open; `mygramdb --check-source` runs the same checks without starting the server
+- Reports the error code and the setting at fault if a requirement is not met
 
 ### Automatic Reconnection
 
@@ -520,6 +551,31 @@ Or add to `my.cnf` and restart MySQL:
 [mysqld]
 binlog_format = ROW
 ```
+
+### MygramDB exits during startup {#startup-exit}
+
+The exit status identifies the stage that failed:
+
+| Status | Condition |
+| --- | --- |
+| `78` | Argument, configuration file, configuration validation, or table initialization failure. Also refusal to run as root, source authentication failure (`2003`), and a diagnosed source requirement failure such as missing grants, an unsupported source setting, or an incompatible table. |
+| `1` | Other failures: an unreachable source, a source check that returns `2000`, `2001`, `2002`, or `2004`, log or dump directory setup, daemonization, reader initialization, or listener bind failure. |
+
+Run `mygramdb -c <config> --check-source` to reproduce a source or table failure without starting the server. The shipped systemd units restart a failed service after 5 seconds but do not restart on status `78`; fix the cause, then start the service again.
+
+### Automatic loading stopped with `startup_load_abandoned`
+
+The process is still serving, but the named table has no data and its reads return `6029`. The log entry gives the table, error code, and message. Common causes are an enforced statement time limit (see [Session statement time limit](#session-statement-limit)) or a source that kept failing through five attempts. Fix the cause, then run `SYNC <table>`; `SYNC STATUS` shows the failure message in its `error` field.
+
+### Filter type mismatch (`2012`)
+
+A filter column whose configured `type` does not accept the source column type is reported once per table, listing every mismatched filter column, required filters first. Each clause ends with the accepted type:
+
+```text
+Configured filter column 'comic_type_id' expects type 'int' but MySQL reports 'tinyint unsigned' in 'mydb.comics' (use type: tinyint_unsigned); Configured filter column 'flag' expects type 'int' but MySQL reports 'tinyint(1)' in 'mydb.comics' (use one of: tinyint, boolean)
+```
+
+A clause that ends `(no filter type accepts this column type)` means the column cannot be used as a filter. The [spec](https://github.com/libraz/mygram-db/blob/main/spec/config-keys.md) lists the source column types each filter type accepts.
 
 ### "Replication lag is high"
 

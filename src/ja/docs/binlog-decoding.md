@@ -62,7 +62,7 @@ MariaDB は、レプリカが GTID ケイパビリティ（`@mariadb_slave_capab
 
 binlog のイベントは、末尾に 4 バイトの CRC32 トレーラーを持つことがあります。トレーラーの有無はファイルごとに `FORMAT_DESCRIPTION` イベントで宣言されるため、libmybinlog はファイルの境目ごとにアルゴリズムを取り直します。サーバー変数 `binlog_checksum` は参照しません。以前の設定で書かれた古いファイルも、ストリームで読まれることがあるためです。
 
-MygramDB はストリームを開くときにソースへ CRC32 を要求し、`binlog_checksum` が `CRC32` でないソースは起動時に拒否します。検証に失敗したフレームや途中で切れたフレームは適用せず、最後に処理した GTID から再接続します。
+MygramDB はストリームを開くときにソースへ CRC32 を要求し、`binlog_checksum` が `CRC32` でないソースは起動時に拒否します（終了コード 78）。検証に失敗したフレームや途中で切れたフレームは適用せず、最後に処理した GTID から再接続します。
 
 ## GTID
 
@@ -82,15 +82,15 @@ MySQL 8.4 以降では、GTID にタグを付けられます。タグ付きの�
 
 | 圧縮される対象 | サーバー設定 | MygramDB の動作 |
 | --- | --- | --- |
-| MySQL のトランザクション全体（`TRANSACTION_PAYLOAD`） | `binlog_transaction_compression=ON` | 起動時に拒否し、後から現れた場合は `2017` で停止する |
-| MariaDB の `QUERY` と rows イベント | `log_bin_compress=ON` | 起動時に拒否し、後から現れた場合は `2017` で停止する |
+| MySQL のトランザクション全体（`TRANSACTION_PAYLOAD`） | `binlog_transaction_compression=ON` | 起動時に拒否し（終了コード 78）、後から現れた場合は `2017` で停止する |
+| MariaDB の `QUERY` と rows イベント | `log_bin_compress=ON` | 起動時に拒否し（終了コード 78）、後から現れた場合は `2017` で停止する |
 | 通常の rows イベント内の、MariaDB `COMPRESSED` の `VARCHAR`/`TEXT` カラム 1つ | カラム属性 | インデックス化の前に展開する |
 
 MySQL の `PARTIAL_JSON` の行値（`binlog_row_value_options`）も圧縮と同じ扱いで、起動時に拒否し、実行中はフェイルクローズします。
 
 ## 起動時にチェックするサーバー設定
 
-libmybinlog は、binlog リーダーが依存するサーバー変数のルールを持っています。MygramDB は読み取りを始める前に、そのルールを `SHOW VARIABLES` の結果に当てはめます。チェックする変数は、`log_bin`、`gtid_mode`（MySQL）、`binlog_format`、`binlog_row_image`、`binlog_checksum`、`binlog_row_metadata`、前述の圧縮と `PARTIAL_JSON` の設定、およびソース自身がレプリカである場合の `log_replica_updates`（MariaDB では `log_slave_updates`）です。違反があると `2008` で起動を拒否し、変数名を示します。必要な値と理由は [MySQL サーバー要件](/ja/docs/replication#mysql-%E3%82%B5%E3%83%BC%E3%83%8F%E3%82%99%E3%83%BC%E8%A6%81%E4%BB%B6)にあります。
+libmybinlog は、binlog リーダーが依存するサーバー変数のルールを持っています。MygramDB は読み取りを始める前に、そのルールを `SHOW VARIABLES` の結果に当てはめます。チェックする変数は、`log_bin`、`gtid_mode`（MySQL）、`binlog_format`、`binlog_row_image`、`binlog_checksum`、`binlog_row_metadata`、前述の圧縮と `PARTIAL_JSON` の設定、およびソース自身がレプリカである場合の `log_replica_updates`（MariaDB では `log_slave_updates`）です。違反があると `2008` で起動を拒否し、変数名を示します。プロセスは終了コード 78 で終了します。`mygramdb -c <config> --check-source` は、実際のソースに対して同じ確認を行って終了するので、初回の起動前にソースを検証できます（[ソースとテーブルの検証](/ja/docs/replication#%E3%82%BD%E3%83%BC%E3%82%B9%E3%81%A8%E3%83%86%E3%83%BC%E3%83%95%E3%82%99%E3%83%AB%E3%81%AE%E6%A4%9C%E8%A8%BC)を参照）。必要な値と理由は [MySQL サーバー要件](/ja/docs/replication#mysql-%E3%82%B5%E3%83%BC%E3%83%8F%E3%82%99%E3%83%BC%E8%A6%81%E4%BB%B6)にあります。
 
 起動後に有効にされた圧縮や `PARTIAL_JSON` は、影響を受ける最初のイベントが届いた時点で検出されます。前述のイベント区分がフェイルクローズするためです。
 

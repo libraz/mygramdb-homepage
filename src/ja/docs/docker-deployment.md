@@ -22,6 +22,8 @@ Docker と Docker Compose で MygramDB をデプロイする方法を説明し�
 - Docker 20.10+
 - Docker Compose 2.0+
 
+イメージのベースは Ubuntu 26.04 で、`mygramdb` ユーザーで実行されます。このユーザーは UID と GID 1000 を維持するため、既存のデータボリュームにも引き続き書き込めます。
+
 ### 2. 環境変数の設定
 
 ```bash
@@ -117,6 +119,8 @@ REPLICATION_START_FROM=snapshot     # snapshot、latest、MySQL GTIDセット、
 REPLICATION_AUTO_INITIAL_SNAPSHOT=true # 初期スナップショットを自動作成
 ```
 
+`REPLICATION_AUTO_INITIAL_SNAPSHOT` は、Compose と `.env.example` ではデフォルトが `true` です。イメージの entrypoint ではデフォルトが `false` のため、この変数を指定せずに `docker run` した場合は、`SYNC <table>` を実行するまで何も読み込まれません。
+
 #### メモリ管理
 
 ```bash
@@ -145,6 +149,8 @@ CACHE_MAX_MEMORY_MB=32
 CACHE_MIN_QUERY_COST_MS=10.0
 CACHE_TTL_SECONDS=3600
 ```
+
+`DUMP_INTERVAL_SEC=600` は Compose と `.env.example` の値です。イメージの entrypoint ではデフォルトが `0` で、自動ダンプは無効になります。
 
 削除済みの `SNAPSHOT_*` ではなく `DUMP_*` を使ってください。
 
@@ -192,7 +198,7 @@ NETWORK_ALLOW_CIDRS=127.0.0.1/32,172.16.0.0/12
 ```
 
 ::: warning
-Compose では `NETWORK_ALLOW_CIDRS` が必須です。非ループバックの API bind と `0.0.0.0/0` または `::/0` を組み合わせると、MygramDB は起動時に設定を拒否します。独自のコンテナネットワークでは、アクセスが必要なアプリケーションと運用ネットワークの CIDR だけを指定してください。
+Compose では `NETWORK_ALLOW_CIDRS` が必須で、`127.0.0.1/32`（`localhost` が IPv6 に解決される場合は `::1/128` も）を含める必要があります。イメージのヘルスチェックはコンテナ内から `localhost` に接続し、許可リストはヘルスエンドポイントにも適用されるため、これを含めないと、正常に動作しているコンテナが unhealthy と報告されます。非ループバックの API bind と `0.0.0.0/0` または `::/0` を組み合わせると、MygramDB は起動時に設定を拒否します。独自のコンテナネットワークでは、アクセスが必要なアプリケーションと運用ネットワークの CIDR だけを指定してください。
 :::
 
 #### ロギング
@@ -227,11 +233,11 @@ services:
 
 `SKIP_CONFIG_GEN=true` の場合、entrypoint は Compose の `MYSQL_*` と `API_ADMIN_TOKEN` をマウント済みファイルへ書き込みません。上記の `MYGRAM_*` はサーバーが直接読む上書き設定です。
 
-公開ポートから到達できるよう、`my-config.yaml` に `api.tcp.bind: "0.0.0.0"` を設定します。HTTP を有効にする場合は `api.http.bind: "0.0.0.0"` も設定します。`network.allow_cidrs` には、Docker ブリッジと接続を許可するクライアントの CIDR を含めてください。Compose の `API_CONTAINER_BIND`、`API_HTTP_CONTAINER_BIND`、`NETWORK_ALLOW_CIDRS` は、この構成ではファイル内の設定を変更しません。それ以外の設定も `my-config.yaml` に記載してください。
+公開ポートから到達できるよう、`my-config.yaml` に `api.tcp.bind: "0.0.0.0"` を設定します。HTTP を有効にする場合は `api.http.bind: "0.0.0.0"` も設定します。`network.allow_cidrs` には、ヘルスチェック用の `127.0.0.1/32`、Docker ブリッジ、接続を許可するクライアントの CIDR を含めてください。Compose の `API_CONTAINER_BIND`、`API_HTTP_CONTAINER_BIND`、`NETWORK_ALLOW_CIDRS` は、この構成ではファイル内の設定を変更しません。それ以外の設定も `my-config.yaml` に記載してください。
 
 MySQL サービスは引き続き `.env` の `MYSQL_ROOT_PASSWORD` を使うため、こちらにも独自の値を設定します。
 
-単独コンテナで実行する場合は、最小設定をコピーしてから編集します。`mysql.host` は**コンテナから到達できる**アドレスに変更してください（`127.0.0.1` はコンテナ自身を指します）。MySQL の認証情報を入力し、`api.tcp.bind: "0.0.0.0"` を設定して、Docker ブリッジのゲートウェイを含む CIDR を `network.allow_cidrs` に追加します。非ループバックのリスナーには管理トークンも必要です。ホスト側の公開ポートは、外部からの接続が必要な場合を除きループバックに限定します。
+単独コンテナで実行する場合は、最小設定をコピーしてから編集します。`mysql.host` は**コンテナから到達できる**アドレスに変更してください（`127.0.0.1` はコンテナ自身を指します）。MySQL の認証情報を入力し、`api.tcp.bind: "0.0.0.0"` を設定して、ヘルスチェック用の `127.0.0.1/32` と Docker ブリッジのゲートウェイを含む CIDR を `network.allow_cidrs` に追加します。非ループバックのリスナーには管理トークンも必要です。ホスト側の公開ポートは、外部からの接続が必要な場合を除きループバックに限定します。
 
 ```bash
 cp examples/config-minimal.yaml my-config.yaml
@@ -375,14 +381,20 @@ docker compose logs --tail=100 mygramdb
 
 ### ヘルスチェック
 
-イメージのヘルスチェックは `API_HTTP_PORT` の `/health/live` を確認します。`API_HTTP_ENABLE=false` の場合は HTTP の確認を省略します。Compose のヘルスチェックも同じ設定に従います。
+イメージのヘルスチェックは、`localhost` 経由で `API_HTTP_PORT` の `/health/live` を確認します。`API_HTTP_ENABLE=false` の場合は HTTP の確認を省略します。Compose のヘルスチェックも同じ設定に従います。
+
+`/health/live` が示すのはプロセスが応答していることだけで、コンテナが healthy でもデータが読み込まれたとは限りません。読み込み中のテーブルへの読み取りは、エラー 6029（HTTP 503）を返します。トラフィックは `/health/ready` で制御するか、`mygram-cli --wait-ready INFO` で待ってください。
 
 ```bash
 # サービスの健全性を確認
 docker compose ps
 
-# 手動ヘルスチェック
+# 手動の liveness 確認
 docker compose exec mygramdb curl -fsS http://127.0.0.1:8080/health/live
+
+# 準備完了の確認。全テーブルにデータがある場合だけ成功する
+docker compose exec mygramdb curl -fsS http://127.0.0.1:8080/health/ready
+docker compose exec -T mygramdb mygram-cli --wait-ready INFO
 ```
 
 ### メトリクス
@@ -454,11 +466,16 @@ docker run --rm mygramdb:1.14.0 --help
 # 実行中のコンテナの設定を検証
 docker compose exec mygramdb mygramdb -t /etc/mygramdb/config.yaml
 
+# サーバーを起動せずに、生成された設定を検証
+docker compose run --rm mygramdb test-config
+
 # 生成された設定を表示
 docker compose exec mygramdb cat /etc/mygramdb/config.yaml
 ```
 
 設定ファイルがなくても、イメージは `version` と `help` を実行できます。上のフラグ形式でも同じ結果が得られます。
+
+`SKIP_CONFIG_GEN=true` でない場合、entrypoint は環境変数から設定を生成し、サーバーを起動する前にその設定に対して `mygramdb -t` を実行して、そのステータスで終了します。そのため、設定エラーではコンテナがステータス 78 で終了します。詳しくは[終了ステータス](/ja/docs/configuration#終了ステータス)を参照してください。`test-config` コマンドは同じ検査を実行し、サーバーを起動せずに終了します。`SKIP_CONFIG_GEN=true` の場合、entrypoint は渡されたコマンドをそのまま実行するため、`mygramdb -c /etc/mygramdb/config.yaml -t` を自分で実行してください。
 
 ### パフォーマンスの問題
 

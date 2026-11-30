@@ -62,7 +62,7 @@ A stopped reader reports error `2017` and keeps the last applied GTID. The event
 
 Each binlog event can end with a 4-byte CRC32 trailer. A file declares whether its events carry one in its `FORMAT_DESCRIPTION` event, so libmybinlog re-derives the algorithm at every file boundary. It never reads the `binlog_checksum` server variable for this, because older files written under a previous setting can still be streamed.
 
-MygramDB asks the source for CRC32 when it opens the stream, and refuses a source whose `binlog_checksum` is not `CRC32` at startup. A frame that fails verification or arrives truncated is not applied; the reader reconnects from the last processed GTID.
+MygramDB asks the source for CRC32 when it opens the stream, and refuses a source whose `binlog_checksum` is not `CRC32` at startup (exit status 78). A frame that fails verification or arrives truncated is not applied; the reader reconnects from the last processed GTID.
 
 ## GTIDs
 
@@ -82,15 +82,15 @@ Both servers can compress the binlog, and libmybinlog can expand both kinds. Myg
 
 | What is compressed | Server setting | MygramDB |
 | --- | --- | --- |
-| A whole MySQL transaction (`TRANSACTION_PAYLOAD`) | `binlog_transaction_compression=ON` | Refused at startup; stops with `2017` if it appears later |
-| MariaDB `QUERY` and rows events | `log_bin_compress=ON` | Refused at startup; stops with `2017` if it appears later |
+| A whole MySQL transaction (`TRANSACTION_PAYLOAD`) | `binlog_transaction_compression=ON` | Refused at startup (exit status 78); stops with `2017` if it appears later |
+| MariaDB `QUERY` and rows events | `log_bin_compress=ON` | Refused at startup (exit status 78); stops with `2017` if it appears later |
 | One MariaDB `COMPRESSED` `VARCHAR`/`TEXT` column in an ordinary rows event | Column attribute | Inflated before indexing |
 
 MySQL `PARTIAL_JSON` row values (`binlog_row_value_options`) are handled the same way as compression: refused at startup and fail-closed at runtime.
 
 ## Server Settings Checked at Startup
 
-libmybinlog holds the rules for which server variables a binlog reader depends on, and MygramDB evaluates them against `SHOW VARIABLES` before it starts reading. The checked variables are `log_bin`, `gtid_mode` (MySQL), `binlog_format`, `binlog_row_image`, `binlog_checksum`, `binlog_row_metadata`, the compression and `PARTIAL_JSON` settings above, and `log_replica_updates` (`log_slave_updates` on MariaDB) when the source is itself a replica. A violation refuses startup with `2008` and names the variable. The required values and their reasons are in [MySQL Server Requirements](/docs/replication#mysql-server-requirements).
+libmybinlog holds the rules for which server variables a binlog reader depends on, and MygramDB evaluates them against `SHOW VARIABLES` before it starts reading. The checked variables are `log_bin`, `gtid_mode` (MySQL), `binlog_format`, `binlog_row_image`, `binlog_checksum`, `binlog_row_metadata`, the compression and `PARTIAL_JSON` settings above, and `log_replica_updates` (`log_slave_updates` on MariaDB) when the source is itself a replica. A violation refuses startup with `2008` and names the variable; the process exits with status 78. `mygramdb -c <config> --check-source` runs the same checks against the live source and exits, so a source can be verified before the first start (see [Source and table validation](/docs/replication#source-and-table-validation)). The required values and their reasons are in [MySQL Server Requirements](/docs/replication#mysql-server-requirements).
 
 A compression or `PARTIAL_JSON` setting enabled after startup is caught when the first affected event arrives, because the event classification above fails closed.
 

@@ -22,6 +22,8 @@ This guide covers deploying MygramDB with Docker and Docker Compose.
 - Docker 20.10+
 - Docker Compose 2.0+
 
+The image is based on Ubuntu 26.04 and runs as the `mygramdb` user, which keeps UID and GID 1000 so existing data volumes stay writable.
+
 ### 2. Setup Environment Variables
 
 ```bash
@@ -117,6 +119,8 @@ REPLICATION_START_FROM=snapshot     # snapshot, latest, MySQL GTID set, or Maria
 REPLICATION_AUTO_INITIAL_SNAPSHOT=true # Build the initial snapshot automatically
 ```
 
+The Compose file and `.env.example` default `REPLICATION_AUTO_INITIAL_SNAPSHOT` to `true`. The image entrypoint defaults it to `false`, so a `docker run` without that variable loads nothing until you run `SYNC <table>`.
+
 #### Memory Management
 
 ```bash
@@ -145,6 +149,8 @@ CACHE_MAX_MEMORY_MB=32
 CACHE_MIN_QUERY_COST_MS=10.0
 CACHE_TTL_SECONDS=3600
 ```
+
+`DUMP_INTERVAL_SEC=600` is the Compose and `.env.example` value. The image entrypoint defaults to `0`, which disables automatic dumps.
 
 Use `DUMP_*`, not the removed `SNAPSHOT_*` variables.
 
@@ -192,7 +198,7 @@ NETWORK_ALLOW_CIDRS=127.0.0.1/32,172.16.0.0/12
 ```
 
 ::: warning
-`NETWORK_ALLOW_CIDRS` is mandatory in Compose. Do not use `0.0.0.0/0` or `::/0` with a non-loopback API bind: MygramDB rejects that configuration at startup. For a custom container network, set only the application and operator CIDRs that need access.
+`NETWORK_ALLOW_CIDRS` is mandatory in Compose and must include `127.0.0.1/32` (and `::1/128` when `localhost` resolves over IPv6): the image health check connects to `localhost` from inside the container, and the allowlist applies to health endpoints, so a list without it leaves a working container reported unhealthy. Do not use `0.0.0.0/0` or `::/0` with a non-loopback API bind: MygramDB rejects that configuration at startup. For a custom container network, set only the application and operator CIDRs that need access.
 :::
 
 #### Logging
@@ -227,11 +233,11 @@ services:
 
 With `SKIP_CONFIG_GEN=true`, the entrypoint does not copy Compose's `MYSQL_*` and `API_ADMIN_TOKEN` values into the mounted file. The `MYGRAM_*` mappings above apply the server's supported overrides directly.
 
-In `my-config.yaml`, set `api.tcp.bind: "0.0.0.0"` and, if HTTP is enabled, `api.http.bind: "0.0.0.0"` so the mapped ports can reach the server. Set `network.allow_cidrs` to include the Docker bridge and intended clients. Compose's `API_CONTAINER_BIND`, `API_HTTP_CONTAINER_BIND`, and `NETWORK_ALLOW_CIDRS` no longer change these file settings. Put all other settings in `my-config.yaml` as well.
+In `my-config.yaml`, set `api.tcp.bind: "0.0.0.0"` and, if HTTP is enabled, `api.http.bind: "0.0.0.0"` so the mapped ports can reach the server. Set `network.allow_cidrs` to include `127.0.0.1/32` for the health check, the Docker bridge, and the intended clients. Compose's `API_CONTAINER_BIND`, `API_HTTP_CONTAINER_BIND`, and `NETWORK_ALLOW_CIDRS` no longer change these file settings. Put all other settings in `my-config.yaml` as well.
 
 Set a private `MYSQL_ROOT_PASSWORD` in `.env` too, because the MySQL service still uses it.
 
-For a standalone container, copy the minimal configuration and edit it before starting. Set `mysql.host` to an address reachable **from the container** (its `127.0.0.1` means the container itself), fill in the MySQL credentials, set `api.tcp.bind: "0.0.0.0"`, and add the Docker bridge gateway's CIDR to `network.allow_cidrs`. A non-loopback listener also requires an admin token. Keep the published host port on loopback unless remote access is intended.
+For a standalone container, copy the minimal configuration and edit it before starting. Set `mysql.host` to an address reachable **from the container** (its `127.0.0.1` means the container itself), fill in the MySQL credentials, set `api.tcp.bind: "0.0.0.0"`, and add `127.0.0.1/32` (for the health check) and the Docker bridge gateway's CIDR to `network.allow_cidrs`. A non-loopback listener also requires an admin token. Keep the published host port on loopback unless remote access is intended.
 
 ```bash
 cp examples/config-minimal.yaml my-config.yaml
@@ -375,14 +381,20 @@ docker compose logs --tail=100 mygramdb
 
 ### Health Checks
 
-The image health check probes `/health/live` on `API_HTTP_PORT`. When `API_HTTP_ENABLE=false`, it skips the HTTP probe. The Compose health check follows the same settings.
+The image health check probes `/health/live` on `API_HTTP_PORT` through `localhost`. When `API_HTTP_ENABLE=false`, it skips the HTTP probe. The Compose health check follows the same settings.
+
+`/health/live` reports only that the process is serving, so a healthy container does not mean data is loaded. Tables that are still loading answer reads with error 6029 (HTTP 503). Gate traffic on `/health/ready`, or wait with `mygram-cli --wait-ready INFO`.
 
 ```bash
 # Check service health
 docker compose ps
 
-# Manual health check
+# Manual liveness check
 docker compose exec mygramdb curl -fsS http://127.0.0.1:8080/health/live
+
+# Readiness: succeeds only when every table has data
+docker compose exec mygramdb curl -fsS http://127.0.0.1:8080/health/ready
+docker compose exec -T mygramdb mygram-cli --wait-ready INFO
 ```
 
 ### Metrics
@@ -454,11 +466,16 @@ docker run --rm mygramdb:1.14.0 --help
 # Test the running container's configuration
 docker compose exec mygramdb mygramdb -t /etc/mygramdb/config.yaml
 
+# Test the generated configuration without starting the server
+docker compose run --rm mygramdb test-config
+
 # View generated configuration
 docker compose exec mygramdb cat /etc/mygramdb/config.yaml
 ```
 
 The image also accepts `version` and `help` without a configuration file. The flag forms above work the same way.
+
+Unless `SKIP_CONFIG_GEN=true`, the entrypoint generates the configuration from the environment and runs `mygramdb -t` on it before starting the server, then exits with that status. A configuration error therefore ends the container with status 78; see [Exit Status](/docs/configuration#exit-status). The `test-config` command runs the same check and exits without starting the server. With `SKIP_CONFIG_GEN=true` the entrypoint runs the given command directly, so run `mygramdb -c /etc/mygramdb/config.yaml -t` yourself.
 
 ### Performance Issues
 

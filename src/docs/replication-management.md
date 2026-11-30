@@ -24,9 +24,9 @@ In every case a reader that was already stopped by hand stays stopped. `DUMP SAV
 
 The long-running operations share one slot. A new request while another is active fails as busy; wait for the active operation to reach a terminal status.
 
-Startup restore follows the same handoff. With replication enabled, `dump.load_on_startup: true` requires `replication.start_from: snapshot`; `latest` and `gtid=...` are rejected because they would ignore the dump's GTID. A missing or incompatible startup dump falls back to the normal MySQL initial snapshot. If the reader cannot start after a successful restore, MygramDB keeps serving the restored data with replication stopped and readiness false.
+Startup restore follows the same handoff. With replication enabled, `dump.load_on_startup: true` requires `replication.start_from: snapshot`; `latest` and `gtid=...` are rejected because they would ignore the dump's GTID. A startup dump that is missing, unreadable, or incompatible is not restored. After the listeners open, each uninitialized table is then loaded from MySQL in the background, as for `auto_initial_snapshot: true`. If the reader cannot start after a successful restore, MygramDB keeps serving the restored data with replication stopped and readiness false.
 
-If replication starts but cannot catch up after restoring a startup dump, MygramDB stops the reader and starts in `not_ready` with the restored data available. It does not abort startup; inspect the replication error before directing traffic to the instance.
+With replication enabled, the catch-up to the source position after a restored dump runs once the TCP port is bound, before the TCP server accepts connections and before the HTTP listener opens. It waits up to 60 seconds, and a TCP client that connects meanwhile waits instead of being refused. If the reader starts but cannot catch up in that time, MygramDB stops the reader and starts in `not_ready` with the restored data available. It does not abort startup; inspect the replication error before directing traffic to the instance.
 
 ## Source endpoint changes
 

@@ -15,14 +15,19 @@ RHEL/AlmaLinux/Rocky Linux では RPM、Ubuntu では DEB、動作確認やコ�
 
 ## RPM パッケージ（推奨）
 
-RHEL、AlmaLinux、Rocky Linux 9/10 では、[GitHub Releases](https://github.com/libraz/mygram-db/releases/latest) からパッケージをダウンロードします。
+RHEL、AlmaLinux、Rocky Linux 9/10 では、[GitHub Releases](https://github.com/libraz/mygram-db/releases/latest) からアーキテクチャ（`x86_64` または `aarch64`）に合うパッケージをダウンロードします。
+
+パッケージには MySQL 8.4 のクライアントライブラリ（`libmysqlclient.so.24`）が必要です。MySQL リポジトリから先に導入し、依存関係を解決できる `dnf` で MygramDB をインストールします。`rpm -i` は依存関係を解決しません。
 
 ```bash
-# EL9 (RHEL/AlmaLinux/Rocky Linux 9)
-sudo rpm -i mygramdb-*.el9.x86_64.rpm
+sudo dnf install -y https://dev.mysql.com/get/mysql84-community-release-el$(rpm -E %rhel)-1.noarch.rpm
+sudo dnf module disable -y mysql
 
-# EL10 (RHEL/AlmaLinux/Rocky Linux 10)
-sudo rpm -i mygramdb-*.el10.x86_64.rpm
+# EL9 (RHEL/AlmaLinux/Rocky Linux 9)、x86_64
+sudo dnf install -y ./mygramdb-*.el9.x86_64.rpm
+
+# EL10、aarch64
+sudo dnf install -y ./mygramdb-*.el10.aarch64.rpm
 ```
 
 インストールされるファイルは次のとおりです。
@@ -45,9 +50,9 @@ sudo systemctl enable --now mygramdb
 ::: warning 設定ファイルを用意してから起動
 Docker で本番運用する場合は、MySQL 接続情報、レプリケーション設定、対象テーブル、`network.allow_cidrs`、`api.admin_token` を含む設定ファイルを用意してマウントしてください。
 
-マウントする設定では、公開ポートからコンテナへ到達できるよう `api.tcp.bind: 0.0.0.0` を設定し、HTTP を有効にする場合は `api.http.bind: 0.0.0.0` も設定します。下のホスト側ポートはループバックに限定したまま、CIDR 許可リストも厳格にしてください。外部に公開する場合は、管理トークンを設定したうえでリバースプロキシ経由にします。
+マウントする設定では、公開ポートからコンテナへ到達できるよう `api.tcp.bind: 0.0.0.0` を設定し、HTTP を有効にする場合は `api.http.bind: 0.0.0.0` も設定します。下のホスト側ポートはループバックに限定したまま、CIDR 許可リストも厳格にしてください。CIDR 許可リストには `127.0.0.1/32`（`localhost` が IPv6 に解決される場合は `::1/128` も）を含めてください。イメージのヘルスチェックはコンテナ内から `localhost` を確認し、許可リストはヘルスエンドポイントにも適用されるためです。外部に公開する場合は、管理トークンを設定したうえでリバースプロキシ経由にします。
 
-イメージを起動しただけでは、既存データは読み込まれません。読み込みには `SYNC <table>` を実行します。
+イメージを起動しただけでは、既存データは読み込まれません。読み込みには `SYNC <table>` を実行するか、`replication.auto_initial_snapshot: true` を設定します。コンテナが healthy でも、データが読み込まれたとは限りません。詳しくは [Docker デプロイ](/ja/docs/docker-deployment#ヘルスチェック)を参照してください。
 :::
 
 ```bash
@@ -67,18 +72,18 @@ docker run -d \
 - `ghcr.io/libraz/mygram-db:1`（1.x の最新）
 - `ghcr.io/libraz/mygram-db:latest`
 
-`linux/amd64` と `linux/arm64` の両方に対応しています。
+`linux/amd64` と `linux/arm64` の両方に対応しています。イメージのベースは Ubuntu 26.04 です。
 
 ## DEB パッケージ
 
-Ubuntu 22.04（Jammy）と 24.04（Noble）では、次のコマンドでインストールします。
+Ubuntu 22.04（Jammy）と 24.04（Noble）では、リリースに対応した `amd64` または `arm64` のパッケージをダウンロードし、次のコマンドでインストールします。
 
 ```bash
 # x86_64
-sudo dpkg -i mygramdb_*_amd64.deb
+sudo apt install ./mygramdb_*_amd64.deb
 
 # ARM64
-sudo dpkg -i mygramdb_*_arm64.deb
+sudo apt install ./mygramdb_*_arm64.deb
 ```
 
 パッケージは `/etc/mygramdb/config.yaml.example` をインストールし、サービスユーザー、データディレクトリ、ダンプディレクトリ、ログディレクトリを作成します。サービスを開始する前に、設定をコピーして編集してください。
@@ -100,13 +105,15 @@ sudo systemctl enable --now mygramdb
 
 **RHEL/AlmaLinux/Rocky Linux:**
 ```bash
-sudo dnf install -y gcc-c++ cmake mysql-devel libicu-devel
+sudo dnf install -y gcc-c++ cmake git mysql-community-devel libicu-devel zlib-devel readline-devel
 ```
+
+`mysql-community-devel` は、上の RPM の手順で追加した MySQL 8.4 リポジトリから入ります。
 
 **Ubuntu/Debian:**
 ```bash
 sudo apt-get update
-sudo apt-get install -y pkg-config libmysqlclient-dev libicu-dev cmake g++
+sudo apt-get install -y pkg-config libmysqlclient-dev libicu-dev zlib1g-dev libreadline-dev cmake g++ git
 ```
 
 **macOS:**
@@ -133,6 +140,8 @@ make MYBINLOG_SOURCE_DIR=/path/to/libmybinlog
 ```bash
 sudo make install
 ```
+
+プレフィックスのデフォルトは `/usr/local` で、`make PREFIX=/opt/mygramdb install` のように変更できます。`support/systemd/mygramdb.service` は `/usr/local/bin/mygramdb` を固定で指定しているため、プレフィックスを変えた場合は `ExecStart` を編集してください。
 
 ## サービスとして実行
 
@@ -170,10 +179,21 @@ sudo systemctl status mygramdb
 sudo journalctl -u mygramdb -f
 ```
 
+## 設定の確認
+
+サービスを開始する前に、設定ファイルを検証します。`-t` は MySQL に接続せず、設定と設定が参照するファイルを検証します。`--check-source` はさらにソースへ 1 回接続し、起動時のソース要件とテーブル要件の検査を実行します。
+
+```bash
+mygramdb -c /etc/mygramdb/config.yaml -t
+mygramdb -c /etc/mygramdb/config.yaml --check-source
+```
+
+設定エラーとソース要件のエラーでは終了ステータス 78、それ以外の失敗では 1 で終了します。詳しくは[コマンドラインオプション](/ja/docs/configuration#%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%88%E3%82%99%E3%83%A9%E3%82%A4%E3%83%B3%E3%82%AA%E3%83%95%E3%82%9A%E3%82%B7%E3%83%A7%E3%83%B3)を参照してください。パッケージ同梱のユニットと `support/systemd` のユニットは `RestartPreventExitStatus=78` を設定しているため、設定エラーのときは 5 秒ごとの再起動を繰り返さずサービスが止まります。`Restart=on-failure` を使う自作のユニットにも、この行を追加してください。
+
 ## インストール確認
 
 ::: info インストール後に必要な作業
-パッケージや Docker イメージを入れただけでは、検索対象のデータは読み込まれません。MySQL ソースの要件、対象テーブル、ネットワークの許可範囲を設定したあと、`SYNC <table>` を一度実行して既存の行からインデックスを作成してください。ソース側の設定は [MySQL レプリケーション](/ja/docs/replication)を参照してください。
+パッケージや Docker イメージを入れただけでは、検索対象のデータは読み込まれません。MySQL ソースの要件、対象テーブル、ネットワークの許可範囲を設定したあと、`SYNC <table>` を一度実行して既存の行からインデックスを作成し、クエリを送る前に `mygram-cli --wait-ready INFO` で準備完了を待ってください。ソース側の設定は [MySQL レプリケーション](/ja/docs/replication)を参照してください。
 :::
 
 ```bash
@@ -196,4 +216,4 @@ MygramDB はセキュリティのため **root 権限での実行を拒否**し�
 
 - [Docker デプロイ](/ja/docs/docker-deployment)
 - [運用ガイド](/ja/docs/operations)
-- [v1.12 へのアップグレード](/ja/docs/upgrade-v1.12)
+- [v1.14 へのアップグレード](/ja/docs/upgrade-v1.14)

@@ -27,13 +27,15 @@ A **GTID** identifies a transaction in the MySQL or MariaDB replication stream. 
 
 Download the package for your operating system and architecture from [GitHub Releases](https://github.com/libraz/mygram-db/releases/latest).
 
-For RHEL, AlmaLinux, or Rocky Linux 9/10:
+For RHEL, AlmaLinux, or Rocky Linux 9/10, install the MySQL 8.4 client libraries from the MySQL repository, then install the package with `dnf`, which resolves its dependencies:
 
 ```bash
-sudo rpm -i mygramdb-*.el9.x86_64.rpm
+sudo dnf install -y https://dev.mysql.com/get/mysql84-community-release-el$(rpm -E %rhel)-1.noarch.rpm
+sudo dnf module disable -y mysql
+sudo dnf install -y ./mygramdb-*.el9.x86_64.rpm
 ```
 
-Use the `.el10` package on EL10. For Ubuntu 22.04/24.04, install the matching architecture package:
+Use the `.el10` package on EL10, and the `aarch64` package on ARM. For Ubuntu 22.04/24.04, install the matching architecture package:
 
 ```bash
 sudo apt install ./mygramdb_*_amd64.deb
@@ -83,6 +85,8 @@ sudo systemctl status mygramdb
 
 Package installations create a dedicated non-root service user. MygramDB refuses to run as root.
 
+The listeners open before any data is loaded. A table without data rejects reads with error 6029 (HTTP 503), so an open port does not mean the server can answer queries. To check a configuration before starting, run `mygramdb -c /etc/mygramdb/config.yaml -t`; if the service stops right after start, read the log with `sudo journalctl -u mygramdb`. A configuration error exits with status 78, and the shipped unit does not restart it.
+
 ## Load and Search Data
 
 Connect to the local TCP API and start the initial load:
@@ -101,12 +105,14 @@ table=articles status=IN_PROGRESS progress=<done>/<total> rows (<percent>%) rate
 END
 ```
 
-`SYNC` runs the initial snapshot: it reads the table's existing rows from MySQL and builds the index. Afterward, binlog replication keeps the index current. Run `SYNC STATUS` until the table reports `status=COMPLETED`, then search it:
+`SYNC` runs the initial snapshot: it reads the table's existing rows from MySQL and builds the index. Afterward, binlog replication keeps the index current. Run `SYNC STATUS` until the table reports `status=COMPLETED`. Once every table has data, `INFO` reports `readiness: ready`; until then it reports `readiness: not_ready` with a `readiness_reason` line. Search after that point:
 
 ```mygram
 127.0.0.1:11016> SEARCH articles hello world
 OK RESULTS 3 101 205 387
 ```
+
+With `replication.auto_initial_snapshot: true`, the server loads the tables itself after start, one at a time in configuration order. Wait for readiness before querying, with `mygram-cli --wait-ready INFO` or `GET /health/ready`; see [Startup and Readiness](/docs/configuration#startup-and-readiness).
 
 If a search returns no results, confirm that synchronization completed, the source table contains the term, and `text_source.column` names the intended column. With multiple configured databases, qualify the table as `SEARCH app_db.articles hello world`.
 

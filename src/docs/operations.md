@@ -59,14 +59,16 @@ Do not use `SET mysql.host` or `SET mysql.port`, and do not treat an automatic r
 
 ## Readiness, liveness, and traffic gates
 
-`GET /health/live` reports whether the process is alive. `GET /health/ready` is the traffic gate: it returns `200` only when the initial data is initialized, no dump load or `SYNC` is active, and replication is not unavailable. Otherwise it returns `503` with a reason and a redacted replication summary.
+`GET /health/live` reports whether the process is alive. `GET /health/ready` is the traffic gate: it returns `200` only when the initial data is initialized, no dump load or `SYNC` is active, and replication is not unavailable. Otherwise it returns `503` with a `reason` and a redacted replication summary.
+
+The listeners open before the initial load, so an open port, a running process, or a passing Docker health check (which probes `/health/live`) does not mean the tables hold data. Gate traffic on `/health/ready` or on the `readiness` field of `INFO`.
 
 ```bash
 curl -fsS http://127.0.0.1:8080/health/live
 curl -fsS http://127.0.0.1:8080/health/ready
 ```
 
-TCP-only deployments can use `INFO`. Its `data_initialized` and `readiness` fields use the same inputs as `/health/ready`.
+TCP-only deployments can use `INFO`. Its `data_initialized` and `readiness` fields use the same inputs as `/health/ready`. When the server is not ready, `INFO` adds `readiness_reason`, the same text that `/health/ready` and `/health/detail` return as `reason`.
 
 ```text
 # Server
@@ -74,7 +76,18 @@ data_initialized: true
 readiness: ready
 ```
 
-Readiness stays false while any configured table has not been initialized. A successful startup dump restore or `DUMP LOAD` marks restored tables initialized, but a replication restart failure still leaves readiness false.
+Readiness stays false while any configured table has not been initialized. While initial data is incomplete, `reason` is one of four values:
+
+| Reason | Meaning |
+| --- | --- |
+| `Initial load is in progress` | The automatic loader is loading a table. |
+| `Initial load failed and will be retried` | The loader is waiting to retry after a source failure. |
+| `Initial load failed and needs operator action` | The loader stopped loading at least one table. Fix the cause and run `SYNC <table>`. |
+| `Initial data has not been loaded` | No automatic load is active. Run `SYNC <table>` or `DUMP LOAD`. |
+
+These reasons take precedence over the dump-load, schema, reader-error, and `SYNC` reasons. During an automatic load, `/health/detail` reports `degraded` while any table is uninitialized. A successful startup dump restore or `DUMP LOAD` marks restored tables initialized, but a replication restart failure still leaves readiness false.
+
+`mygram-cli --wait-ready INFO` blocks until the initial load finishes. When `INFO` reports `Initial load failed and needs operator action`, it exits with status 1 at once instead of spending its retry budget. Scripts that save a dump or send queries right after startup can run it first.
 
 ## Replication diagnostics
 
@@ -91,17 +104,19 @@ The full error remains available to authorized clients and in the logs.
 
 The lag timestamp is updated when MygramDB advances the applied GTID. `replication_seconds_since_last_applied` is an elapsed-time signal, not proof that MySQL has no new commits: an idle source also has no recent applied event. Alert on it together with MySQL write activity, replication state, and the error fields.
 
-If readiness returns `503`, use its `reason` first. Common states are an initial load that has not happened, an active `SYNC`, an active dump load, a stopped replication reader, or an incompatible schema. See [Replication](/docs/replication) for recovery and [Snapshot and dump recovery](/docs/snapshot) for dump procedures.
+If readiness returns `503`, use its `reason` first. Common states are an initial load that is running, waiting to retry, or needs operator action, an active `SYNC`, an active dump load, a stopped replication reader, or an incompatible schema. See [Replication](/docs/replication) for recovery and [Snapshot and dump recovery](/docs/snapshot) for dump procedures.
 
 ## Safe operational changes
 
 Long-running operations share one maintenance slot. `SYNC`, `DUMP SAVE`, `DUMP LOAD`, `OPTIMIZE`, and scheduled dumps cannot overlap. Schedule them deliberately, watch their status, and keep traffic out of a table while it is synchronizing.
 
-`OPTIMIZE` checks memory before rebuilding an index. Its admission estimate includes the resident index, a full rebuild copy, term snapshots, batch bookkeeping, and a safety margin, so keep roughly 2.1 times the current index memory free. If the estimate does not fit, `OPTIMIZE` is refused before it starts; provision memory or reduce the indexed data before retrying.
+`OPTIMIZE` checks memory before rebuilding an index. Its admission estimate includes the resident index, a full rebuild copy, term snapshots, batch bookkeeping, and a safety margin, so keep roughly 2.3 times the current index memory free. If the estimate does not fit, `OPTIMIZE` is refused before it starts; provision memory or reduce the indexed data before retrying.
 
 The rate limiter uses one token bucket per client IP across TCP and HTTP. `capacity` and `refill_rate` therefore apply to the combined traffic, and runtime `SET api.rate_limiting.*` changes both protocol surfaces. A client that uses both protocols draws from the same burst and refill budget.
 
 For settings that require restart, use a rollout that keeps a healthy instance available if the deployment topology allows it. Confirm the configuration before stopping a healthy process, then confirm `INFO` or `/health/ready` after it starts.
+
+The server exits with status 78 (`EX_CONFIG`) for argument, configuration, and table-initialization errors, for a refusal to run as root, for a source authentication failure (`2003`), and for a diagnosed source requirement failure such as missing grants. Other startup failures exit with status 1. The systemd units shipped in the packages restart failures after 5 seconds and set `RestartPreventExitStatus=78`, because a restart cannot fix a configuration error. A unit you maintain yourself with `Restart=on-failure` should add the same line. After fixing the cause of a 78 exit, start the service again. `mygramdb -c <config> --check-source` runs the source checks without starting the server.
 
 ## Log rotation
 

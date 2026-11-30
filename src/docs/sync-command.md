@@ -23,7 +23,7 @@ The production examples use `api.admin_token`. If it is empty, `AUTH` is not req
 
 ### Default Behavior (Safe by Default)
 
-MygramDB **does not automatically build snapshots on startup by default**:
+MygramDB **does not automatically load tables on startup by default**:
 
 ```yaml
 replication:
@@ -33,9 +33,11 @@ replication:
   start_from: "snapshot"
 ```
 
-### Automatic Snapshot on Startup
+With `auto_initial_snapshot: false` and no restored startup dump, every configured table stays without data. `SEARCH`, `COUNT`, `GET`, and `FACET` return `ERROR 6029` for those tables (HTTP `503`) until an operator runs `SYNC <table>` or `DUMP LOAD`.
 
-To restore the previous automatic snapshot behavior:
+### Automatic Load on Startup
+
+To load tables automatically at startup:
 
 ```yaml
 replication:
@@ -46,6 +48,12 @@ replication:
 ```
 
 When `auto_initial_snapshot` is enabled, use `start_from: "snapshot"` for both single-table and multi-table deployments.
+
+The listeners open first. A background loader then runs a `SYNC` for each uninitialized table, one at a time in configuration order, each with its own snapshot. The same loader runs when `dump.load_on_startup: true` is set and no dump was restored. Until a table is loaded, reads of it return `6029`, and readiness reports why the server is not ready (see [Operations Guide](/docs/operations)).
+
+The loader retries source failures `2000`, `2002`, and `2004`. It waits 5 seconds after the first failure and doubles the delay for each consecutive failure, up to 300 seconds. Only retryable failures after the snapshot `SELECT` was sent count against the per-table budget, and the fifth such failure ends automatic loading of that table. A permanent failure ends it at once. The process stays up and logs `startup_load_abandoned` at error level with the table, error code, message, and budget used. The loader then moves on to the next uninitialized table. Correct the cause and run `SYNC <table>` to load the abandoned table.
+
+The server logs `server_listening` once when the listeners are open, and `server_ready` once when every configured table has initial data and the listeners are open.
 
 ## Commands
 
@@ -82,10 +90,20 @@ OK SYNC STARTED table=articles
 
 **Response (Error):**
 ```mygram
-ERROR 4011 SYNC already in progress for 'articles'
+ERROR 4007 Table not found: products
+ERROR 4011 SYNC already in progress for 'app_db.articles'
 ERROR 4012 Memory critically low. Cannot start SYNC.
-ERROR 4010 Table 'products' not found
 ```
+
+| Code | Condition |
+|------|-----------|
+| `4007` | Unknown table, or a bare table name under a multi-database configuration (`Bare table names are not supported; use <database>.<table>: <name>`) |
+| `6030` | `OPTIMIZE`, `DUMP SAVE`, or `DUMP LOAD` is in progress (`Cannot start SYNC while <operation> is in progress`) |
+| `6027` | Shutdown was already requested (`Cannot start SYNC for '<database>.<table>': server is shutting down`) |
+| `4010` | The table is not tracked by the sync manager (`Table '<database>.<table>' not found`) |
+| `4011` | Another long operation holds the slot, a `SYNC` already claims the table, or the table's previous worker is still being joined (`SYNC for '<database>.<table>' is being restarted; please retry shortly`) |
+| `4012` | Memory critically low |
+| `4013` | The worker thread could not be created (`Failed to create sync thread: <detail>`) |
 
 **Behavior:**
 - Runs asynchronously in the background
@@ -103,6 +121,8 @@ SYNC STOP [<table_name>]
 Cancellation is asynchronous. Continue checking `SYNC STATUS` after it reports `CANCELLING` until the operation reaches `CANCELLED` or another terminal state.
 
 The initial load observes the cancellation request while connecting, reading, and building the snapshot, so `SYNC STOP` cancels a running load promptly. A shutdown signal requests the same cancellation. If the loader is waiting for an in-flight MySQL operation, completion remains bounded by the configured `read_timeout_ms`.
+
+`SYNC STOP` also cancels an attempt of the automatic initial load, and the loader then gives up on that table. A stop issued between attempts, when no `SYNC` is active, returns `ERROR 8 No active SYNC operations to stop` (or `ERROR 8 No active SYNC operation for table: <name>` for a named table). Run `SYNC <table>` to load an abandoned table.
 
 ### SYNC STATUS - Check Synchronization Progress
 
@@ -142,6 +162,8 @@ table=articles status=COMPLETED rows=25000 time=5.2s gtid=uuid:123 replication=S
 table=articles status=FAILED rows=5000 error="MySQL connection lost"
 ```
 
+A failed load keeps the classified source error (for example `2000`, `2001`, `2002`, or `2004`) instead of reporting a generic failure, and the `error` text adds the load stage. Code `5009` is reserved for failures inside the loader itself, such as an empty snapshot GTID or a snapshot row without its primary key.
+
 **Idle (No sync performed):**
 ```mygram
 status=IDLE message="No sync operation performed"
@@ -171,37 +193,45 @@ status=IDLE message="No sync operation performed"
 
 The diagram below traces a SYNC through its full lifecycle: the initial memory-health check, the snapshot build during which table reads are rejected, the automatic replication handoff, and the terminal states, alongside the operations it mutually excludes.
 
-<DocDiagram name="sync-lifecycle" alt="A SYNC passes a memory-health check, builds a snapshot from a MySQL SELECT while table reads are rejected, then restarts replication with outcomes started, disabled, or failed. It ends in completed, failed, or cancelled while OPTIMIZE and DUMP operations are mutually excluded." />
+<DocDiagram name="sync-lifecycle" alt="A SYNC passes a memory-health check, builds a snapshot from a MySQL SELECT while reads are rejected with 6029 (every table when replication is enabled, only the rebuilt table when it is disabled), then restarts replication with outcomes started, disabled, or failed. It ends in completed, failed, or cancelled, and a failed or cancelled load leaves an uninitialized table without data. OPTIMIZE and DUMP operations are mutually excluded." />
 
 ## Command Conflicts
 
 ### Operations Blocked During SYNC
 
-| Command | Behavior | Reason |
+An in-flight `SYNC` includes each attempt of the automatic initial load. While one runs, the commands below fail.
+
+| Command | Response | Reason |
 |---------|----------|--------|
-| `DUMP SAVE` / `DUMP LOAD` | **Blocked** | Long-running maintenance operations are mutually exclusive |
-| `OPTIMIZE` | **Blocked** | Long-running maintenance operations are mutually exclusive |
-| Scheduled dump (`dump.interval_sec`) | **Blocked** | Long-running maintenance operations are mutually exclusive |
-| `REPLICATION START` | **Blocked** | SYNC automatically starts replication when complete |
-| `SYNC` (same table) | **Blocked** | SYNC already in progress for this table |
+| `DUMP SAVE` / `DUMP LOAD` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | Long-running maintenance operations are mutually exclusive |
+| `OPTIMIZE` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | Long-running maintenance operations are mutually exclusive |
+| `REPLICATION START` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | SYNC automatically starts replication when complete |
+| Scheduled dump (`dump.interval_sec`) | Blocked | Long-running maintenance operations are mutually exclusive |
+| `SYNC` (same table) | `ERROR 4011 SYNC already in progress for '<database>.<table>'` | SYNC already in progress for this table |
+| `SYNC` (different table) | `ERROR 4011` | Only one long-running operation can run at a time |
+
+A manual `SYNC` of a table the automatic loader abandoned also returns `4011` while the loader is loading a later table. It succeeds between the loader's attempts or after the loader finishes.
 
 ### Operations That Block Starting SYNC
 
-`SYNC`, `DUMP SAVE`, `DUMP LOAD`, `OPTIMIZE`, and scheduled dumps share one operation slot. A new `SYNC` request is rejected while any of those operations is in progress; retry after it completes.
+`SYNC`, `DUMP SAVE`, `DUMP LOAD`, `OPTIMIZE`, and scheduled dumps share one operation slot. A new `SYNC` request is rejected while any of those operations is in progress: `ERROR 6030 Cannot start SYNC while <operation> is in progress` for `OPTIMIZE`, `DUMP SAVE`, or `DUMP LOAD`, and `ERROR 4011` for another `SYNC`. Retry after the operation completes.
 
 ### Command Behavior During SYNC
 
 | Command | Behavior | Notes |
 |---------|----------|-------|
-| `SEARCH` | **Rejected** | The target table is synchronizing |
-| `COUNT` | **Rejected** | The target table is synchronizing |
-| `GET` | **Rejected** | The target table is synchronizing |
+| `SEARCH`, `COUNT`, `GET`, `FACET` | **Rejected** with `6029` | With replication enabled, every configured table is gated; with replication disabled, only the table being rebuilt |
 | `INFO` | Allowed | Shows current server state including sync progress |
-| `DUMP SAVE` / `DUMP LOAD` / `OPTIMIZE` | **Blocked** | Retry after SYNC completes |
-| `SYNC` (different table) | **Blocked** | Only one long-running operation can run at a time |
 | `REPLICATION STOP` | Usually rejected | SYNC has stopped the reader internally, so the command normally returns `ERROR 6029 Replication is not running`. A stop issued just before that pause may succeed, but SYNC starts the reader again on completion. |
 
-TCP/CLI and HTTP table reads (`search`, `count`, `facet`, and document `GET`) are rejected while the target table is synchronizing. HTTP returns `503`.
+The read gate applies to TCP/CLI and HTTP table reads (`search`, `count`, `facet`, and document `GET`). HTTP returns `503`. An initialized table answers again between automatic attempts.
+
+Table reads run these checks in order and return the first failure:
+
+1. `ERROR 6028 Server is loading, please try again later` while a `DUMP LOAD` is in progress.
+2. `ERROR 4007 Table not found: <name>` for an unknown table, or `ERROR 4007 Bare table names are not supported; use <database>.<table>: <name>` for a bare name under a multi-database configuration. This applies even when the table is also synchronizing.
+3. `ERROR 6029 Table '<database>.<table>' is synchronizing, please try again later` while a `SYNC` gates the table.
+4. `ERROR 6029 Table '<database>.<table>' has no initial data yet, please try again later` for a configured table that has not been loaded.
 
 ## Usage Scenarios
 
@@ -211,7 +241,7 @@ TCP/CLI and HTTP table reads (`search`, `count`, `facet`, and document `GET`) ar
 ./mygramdb --config config.yaml
 ```
 
-The server starts without building a snapshot. At debug log level it records `action=skip_auto_snapshot` (`reason=auto_initial_snapshot=false`) followed by `action=manual_sync_required`. Start the sync once the TCP listener accepts connections; readiness stays `not_ready` until every configured table has completed its initial load. Use one authenticated CLI connection to start and monitor the sync:
+With `auto_initial_snapshot: false` and no restored dump, the server opens its listeners and logs `server_listening`, but loads nothing. Every read returns `6029` and `INFO` reports `readiness_reason: Initial data has not been loaded` until `SYNC` or `DUMP LOAD` initializes the tables. The server logs `server_ready` when the last table has data. Use one authenticated CLI connection to start and monitor the sync:
 
 ```text
 $ mygram-cli
@@ -224,6 +254,8 @@ table=articles status=IN_PROGRESS progress=5000/10000 rows (50.0%) rate=2000 row
 127.0.0.1:11016> SYNC STATUS
 table=articles status=COMPLETED rows=10000 time=5.0s gtid=uuid:456 replication=STARTED
 ```
+
+With `auto_initial_snapshot: true`, the same startup needs no operator action. `INFO` reports `Initial load is in progress`, or `Initial load failed and will be retried` while the loader waits to retry. If the loader abandons a table, readiness reports `Initial load failed and needs operator action` and the log carries `startup_load_abandoned`. Fix the cause, then run `SYNC <table>` for that table.
 
 ### Scenario 2: Multi-Table Sync
 
@@ -317,6 +349,12 @@ The server waits up to 30 seconds for active long-running operations to drain. I
 - Verify MySQL credentials
 - Check MySQL server logs
 - Ensure replication user has sufficient privileges
+
+### Error `2001`: statement time limit
+
+A source that enforces a statement time limit (MySQL `3024`, MariaDB `1969`) aborts the snapshot `SELECT`. MygramDB reports it as `2001` with a hint to exempt the account from the source or proxy limit. Every source connection first tries `SET SESSION max_execution_time = 0` (MySQL) or `SET SESSION max_statement_time = 0` (MariaDB); if the source refuses it, the log records `session_statement_limit_not_lifted`, and a limit set by an account policy or a proxy still applies.
+
+Automatic initial loading abandons the table after this error. Exempt the account from the limit, then run `SYNC <table>`.
 
 ### Replication Fails to Start
 

@@ -15,14 +15,19 @@ Use the RPM on RHEL/AlmaLinux/Rocky Linux, the DEB on Ubuntu, and Docker for eva
 
 ## RPM Package (Recommended)
 
-For RHEL, AlmaLinux, Rocky Linux 9/10, download from [GitHub Releases](https://github.com/libraz/mygram-db/releases/latest):
+For RHEL, AlmaLinux, Rocky Linux 9/10, download the package for your architecture (`x86_64` or `aarch64`) from [GitHub Releases](https://github.com/libraz/mygram-db/releases/latest).
+
+The package needs the MySQL 8.4 client libraries (`libmysqlclient.so.24`). Install them from the MySQL repository, then install MygramDB with `dnf`, which resolves dependencies. `rpm -i` does not:
 
 ```bash
-# EL9 (RHEL/AlmaLinux/Rocky Linux 9)
-sudo rpm -i mygramdb-*.el9.x86_64.rpm
+sudo dnf install -y https://dev.mysql.com/get/mysql84-community-release-el$(rpm -E %rhel)-1.noarch.rpm
+sudo dnf module disable -y mysql
 
-# EL10 (RHEL/AlmaLinux/Rocky Linux 10)
-sudo rpm -i mygramdb-*.el10.x86_64.rpm
+# EL9 (RHEL/AlmaLinux/Rocky Linux 9) on x86_64
+sudo dnf install -y ./mygramdb-*.el9.x86_64.rpm
+
+# EL10 on aarch64
+sudo dnf install -y ./mygramdb-*.el10.aarch64.rpm
 ```
 
 This installs:
@@ -44,9 +49,9 @@ sudo systemctl enable --now mygramdb
 ::: warning Prepare a config file before starting
 For production use under Docker, mount a config file that contains the MySQL connection, replication settings, target tables, `network.allow_cidrs`, and `api.admin_token`.
 
-The mounted config must set `api.tcp.bind: 0.0.0.0` and, when HTTP is enabled, `api.http.bind: 0.0.0.0` so the published ports can reach the container. Keep the loopback host mappings below and a restrictive CIDR allowlist. Expose the service through a reverse proxy only after setting an admin token.
+The mounted config must set `api.tcp.bind: 0.0.0.0` and, when HTTP is enabled, `api.http.bind: 0.0.0.0` so the published ports can reach the container. Keep the loopback host mappings below and a restrictive CIDR allowlist. The allowlist must include `127.0.0.1/32` (and `::1/128` when `localhost` resolves over IPv6), because the image health check probes `localhost` from inside the container and the allowlist applies to health endpoints. Expose the service through a reverse proxy only after setting an admin token.
 
-Starting the image does not load your existing data. Run `SYNC <table>` for that.
+Starting the image does not load your existing data. Run `SYNC <table>` for that, or set `replication.auto_initial_snapshot: true`. A healthy container does not mean data is loaded; see [Docker Deployment](/docs/docker-deployment#health-checks).
 :::
 
 ```bash
@@ -65,18 +70,18 @@ Available tags:
 - `ghcr.io/libraz/mygram-db:1` (newest 1.x)
 - `ghcr.io/libraz/mygram-db:latest`
 
-Supports both `linux/amd64` and `linux/arm64`.
+Supports both `linux/amd64` and `linux/arm64`. The image is based on Ubuntu 26.04.
 
 ## DEB Package
 
-For Ubuntu 22.04 (Jammy) and 24.04 (Noble):
+For Ubuntu 22.04 (Jammy) and 24.04 (Noble), download the `amd64` or `arm64` package built for your release:
 
 ```bash
 # x86_64
-sudo dpkg -i mygramdb_*_amd64.deb
+sudo apt install ./mygramdb_*_amd64.deb
 
 # ARM64
-sudo dpkg -i mygramdb_*_arm64.deb
+sudo apt install ./mygramdb_*_arm64.deb
 ```
 
 The package installs `/etc/mygramdb/config.yaml.example` and creates the service user, data directory, dump directory, and log directory. Copy and edit the configuration before starting the service:
@@ -98,13 +103,15 @@ sudo systemctl enable --now mygramdb
 
 **RHEL/AlmaLinux/Rocky Linux:**
 ```bash
-sudo dnf install -y gcc-c++ cmake mysql-devel libicu-devel
+sudo dnf install -y gcc-c++ cmake git mysql-community-devel libicu-devel zlib-devel readline-devel
 ```
+
+`mysql-community-devel` comes from the MySQL 8.4 repository set up in the RPM section above.
 
 **Ubuntu/Debian:**
 ```bash
 sudo apt-get update
-sudo apt-get install -y pkg-config libmysqlclient-dev libicu-dev cmake g++
+sudo apt-get install -y pkg-config libmysqlclient-dev libicu-dev zlib1g-dev libreadline-dev cmake g++ git
 ```
 
 **macOS:**
@@ -131,6 +138,8 @@ make MYBINLOG_SOURCE_DIR=/path/to/libmybinlog
 ```bash
 sudo make install
 ```
+
+The prefix defaults to `/usr/local`; override it with `make PREFIX=/opt/mygramdb install`. The unit in `support/systemd/mygramdb.service` hard-codes `/usr/local/bin/mygramdb`, so edit `ExecStart` when you change the prefix.
 
 ## Running as a Service
 
@@ -168,10 +177,21 @@ sudo systemctl status mygramdb
 sudo journalctl -u mygramdb -f
 ```
 
+## Check the Configuration
+
+Validate the file before starting the service. `-t` checks the configuration and the files it references without connecting to MySQL; `--check-source` also connects once and runs the startup source and table checks:
+
+```bash
+mygramdb -c /etc/mygramdb/config.yaml -t
+mygramdb -c /etc/mygramdb/config.yaml --check-source
+```
+
+The binary exits with status 78 for configuration and source-requirement errors and 1 for other failures; see [Command-Line Options](/docs/configuration#command-line-options). The units shipped in the packages and in `support/systemd` set `RestartPreventExitStatus=78` so a configuration error stops the service instead of restarting it every 5 seconds. A hand-written unit that uses `Restart=on-failure` should add that line.
+
 ## Verify Installation
 
 ::: info What is still needed after installing
-Installing the package or pulling the image does not load any searchable data. Configure the MySQL source requirements, the target tables, and the allowed network range, then run `SYNC <table>` once to build the index from existing rows. See [MySQL Replication](/docs/replication) for source settings.
+Installing the package or pulling the image does not load any searchable data. Configure the MySQL source requirements, the target tables, and the allowed network range, then run `SYNC <table>` once to build the index from existing rows, and wait for `mygram-cli --wait-ready INFO` before querying. See [MySQL Replication](/docs/replication) for source settings.
 :::
 
 ```bash
@@ -194,4 +214,4 @@ MygramDB **refuses to run as root** for security. Always run it as a dedicated n
 
 - [Docker Deployment](/docs/docker-deployment)
 - [Operations Guide](/docs/operations)
-- [Upgrade to v1.12](/docs/upgrade-v1.12)
+- [Upgrade to v1.14](/docs/upgrade-v1.14)

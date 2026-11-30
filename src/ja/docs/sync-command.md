@@ -23,7 +23,7 @@ head:
 
 ### デフォルトの動作（安全なデフォルト）
 
-MygramDB は**デフォルトでは起動時に自動的にスナップショットをビルドしません**。
+MygramDB は**デフォルトでは起動時にテーブルを自動的に読み込みません**。
 
 ```yaml
 replication:
@@ -33,9 +33,11 @@ replication:
   start_from: "snapshot"
 ```
 
-### 起動時の自動スナップショット
+`auto_initial_snapshot: false` で、復元された起動時ダンプもない場合、設定したテーブルにはデータがないままです。そのテーブルに対する `SEARCH`、`COUNT`、`GET`、`FACET` は、オペレーターが `SYNC <table>` または `DUMP LOAD` を実行するまで `ERROR 6029`（HTTP は `503`）を返します。
 
-以前の自動スナップショット動作に戻すには、次のように設定します。
+### 起動時の自動ロード
+
+起動時にテーブルを自動で読み込むには、次のように設定します。
 
 ```yaml
 replication:
@@ -46,6 +48,12 @@ replication:
 ```
 
 `auto_initial_snapshot` を有効にする場合は、単一テーブル構成でも複数テーブル構成でも `start_from: "snapshot"` を使ってください。
+
+リスナーが先に開きます。その後、バックグラウンドのローダーが未初期化のテーブルごとに `SYNC` を実行します。設定順に 1 つずつ、各テーブルが専用のスナップショットを使います。`dump.load_on_startup: true` でダンプが復元されなかった場合も、同じローダーが動きます。テーブルが読み込まれるまで、そのテーブルの読み取りは `6029` を返し、readiness がサーバーの ready でない理由を報告します（[運用ガイド](/ja/docs/operations) を参照）。
+
+ローダーは、ソース障害 `2000`、`2002`、`2004` を再試行します。最初の失敗の後は 5 秒待ち、連続して失敗するたびに待ち時間を倍にして、最大 300 秒まで延ばします。テーブルごとの試行回数の上限に数えるのは、スナップショットの `SELECT` を送信した後の再試行可能な失敗だけです。そのような失敗が 5 回目になると、そのテーブルの自動ロードは終了します。恒久的な失敗では即座に終了します。プロセスは動き続け、テーブル、エラーコード、メッセージ、使用済みの試行回数を添えて、`startup_load_abandoned` をエラーレベルでログに出します。その後、ローダーは次の未初期化テーブルに進みます。原因を直して `SYNC <table>` を実行すれば、断念したテーブルを読み込めます。
+
+サーバーは、リスナーが開いた時点で `server_listening` を一度ログに出します。設定したすべてのテーブルに初期データがあり、リスナーが開いている状態になった時点で、`server_ready` を一度ログに出します。
 
 ## コマンド
 
@@ -82,10 +90,20 @@ OK SYNC STARTED table=articles
 
 **レスポンス（エラー）:**
 ```mygram
-ERROR 4011 SYNC already in progress for 'articles'
+ERROR 4007 Table not found: products
+ERROR 4011 SYNC already in progress for 'app_db.articles'
 ERROR 4012 Memory critically low. Cannot start SYNC.
-ERROR 4010 Table 'products' not found
 ```
+
+| コード | 条件 |
+|------|-----------|
+| `4007` | 不明なテーブル、または複数 DB 構成での修飾なしテーブル名（`Bare table names are not supported; use <database>.<table>: <name>`） |
+| `6030` | `OPTIMIZE`、`DUMP SAVE`、`DUMP LOAD` のいずれかが実行中（`Cannot start SYNC while <operation> is in progress`） |
+| `6027` | シャットダウンが要求済み（`Cannot start SYNC for '<database>.<table>': server is shutting down`） |
+| `4010` | そのテーブルを sync マネージャーが管理していない（`Table '<database>.<table>' not found`） |
+| `4011` | 別の長時間操作が操作枠を保持している、そのテーブルを別の `SYNC` が既に確保している、またはそのテーブルの前のワーカーを待機中（`SYNC for '<database>.<table>' is being restarted; please retry shortly`） |
+| `4012` | メモリが危機的に不足している |
+| `4013` | ワーカースレッドを作成できなかった（`Failed to create sync thread: <detail>`） |
 
 **動作:**
 - バックグラウンドで非同期に実行
@@ -104,6 +122,8 @@ SYNC STOP [<table_name>]
 キャンセルは非同期です。`SYNC STATUS` が `CANCELLING` になった後も、`CANCELLED` または別の終了状態になるまで確認してください。
 
 初期ロードは接続、読み取り、スナップショット構築の各段階でキャンセル要求を確認するため、実行中のロードを速やかにキャンセルできます。シャットダウンシグナルでも同じキャンセルが要求されます。MySQL の処理中に待機している場合、完了までの時間は設定した `read_timeout_ms` の範囲に制限されます。
+
+`SYNC STOP` は自動初期ロードの試行もキャンセルし、ローダーはそのテーブルを断念します。実行中の `SYNC` がない試行の合間に停止を実行すると、`ERROR 8 No active SYNC operations to stop`（テーブルを指定した場合は `ERROR 8 No active SYNC operation for table: <name>`）を返します。断念したテーブルは `SYNC <table>` で読み込みます。
 
 ### SYNC STATUS - 同期の進捗を確認
 
@@ -143,6 +163,8 @@ table=articles status=COMPLETED rows=25000 time=5.2s gtid=uuid:123 replication=S
 table=articles status=FAILED rows=5000 error="MySQL connection lost"
 ```
 
+ロードが失敗しても、汎用の失敗にはならず、分類されたソースエラー（たとえば `2000`、`2001`、`2002`、`2004`）が保たれ、`error` のテキストにロード段階が加わります。`5009` は、スナップショット GTID が空、スナップショットの行に主キーがないなど、ローダー内部の失敗にだけ使われます。
+
 **アイドル（同期未実施）:**
 ```mygram
 status=IDLE message="No sync operation performed"
@@ -172,37 +194,45 @@ status=IDLE message="No sync operation performed"
 
 次の図は、SYNC のライフサイクル全体を示します。メモリ健全性チェックに始まり、スナップショット構築中はテーブル読み取りが拒否されること、完了後のレプリケーション自動再開、そして終了状態と、SYNC と相互排他になる操作の関係です。
 
-<DocDiagram name="sync-lifecycle" alt="SYNC はメモリ健全性チェックを経て MySQL の SELECT からスナップショットを構築し、その間テーブル読み取りは拒否されます。その後レプリケーションを再開し、開始・無効・失敗のいずれかで完了、失敗、キャンセルに至ります。実行中は OPTIMIZE や DUMP と相互排他です。" />
+<DocDiagram name="sync-lifecycle" alt="SYNC はメモリ健全性チェックを経て MySQL の SELECT からスナップショットを構築し、その間の読み取りは 6029 で拒否されます。拒否される範囲は、レプリケーションが有効なら全テーブル、無効なら再構築中のテーブルだけです。その後レプリケーションを再開し、開始・無効・失敗のいずれかで完了、失敗、キャンセルに至ります。失敗やキャンセルでは、未初期化のテーブルはデータのないままです。実行中は OPTIMIZE や DUMP と相互排他です。" />
 
 ## コマンドの競合
 
 ### SYNC 中に拒否される操作
 
-| コマンド | 動作 | 理由 |
+実行中の `SYNC` には、自動初期ロードの各試行も含まれます。実行中は、次のコマンドが失敗します。
+
+| コマンド | レスポンス | 理由 |
 |---------|----------|--------|
-| `DUMP SAVE` / `DUMP LOAD` | **拒否** | 長時間のメンテナンス操作は相互排他 |
-| `OPTIMIZE` | **拒否** | 長時間のメンテナンス操作は相互排他 |
-| 定期ダンプ（`dump.interval_sec`） | **拒否** | 長時間のメンテナンス操作は相互排他 |
-| `REPLICATION START` | **拒否** | SYNC 完了時にレプリケーションを自動開始するため |
-| `SYNC`（同じテーブル） | **拒否** | このテーブルの SYNC は既に進行中 |
+| `DUMP SAVE` / `DUMP LOAD` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | 長時間のメンテナンス操作は相互排他 |
+| `OPTIMIZE` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | 長時間のメンテナンス操作は相互排他 |
+| `REPLICATION START` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | SYNC 完了時にレプリケーションを自動開始するため |
+| 定期ダンプ（`dump.interval_sec`） | 拒否 | 長時間のメンテナンス操作は相互排他 |
+| `SYNC`（同じテーブル） | `ERROR 4011 SYNC already in progress for '<database>.<table>'` | このテーブルの SYNC は既に進行中 |
+| `SYNC`（別のテーブル） | `ERROR 4011` | 長時間の操作は同時に 1つだけ実行できる |
+
+ローダーが断念したテーブルへの手動 `SYNC` も、ローダーが後続のテーブルを読み込んでいる間は `4011` を返します。ローダーの試行の合間、またはローダーの終了後には成功します。
 
 ### SYNC 開始を拒否する実行中操作
 
-`SYNC`、`DUMP SAVE`、`DUMP LOAD`、`OPTIMIZE`、定期ダンプは 1 つの操作枠を共有します。これらのいずれかが実行中は新しい `SYNC` が拒否されるため、完了後に再実行してください。
+`SYNC`、`DUMP SAVE`、`DUMP LOAD`、`OPTIMIZE`、定期ダンプは 1 つの操作枠を共有します。これらのいずれかが実行中は新しい `SYNC` が拒否されます。`OPTIMIZE`、`DUMP SAVE`、`DUMP LOAD` の場合は `ERROR 6030 Cannot start SYNC while <operation> is in progress`、別の `SYNC` の場合は `ERROR 4011` です。操作が完了してから再実行してください。
 
 ### SYNC 中のコマンド動作
 
 | コマンド | 動作 | 備考 |
 |---------|----------|-------|
-| `SEARCH` | **拒否** | 対象テーブルは同期中 |
-| `COUNT` | **拒否** | 対象テーブルは同期中 |
-| `GET` | **拒否** | 対象テーブルは同期中 |
+| `SEARCH`、`COUNT`、`GET`、`FACET` | `6029` で**拒否** | レプリケーションが有効なら設定済みの全テーブル、無効なら再構築中のテーブルだけが対象 |
 | `INFO` | 許可 | 同期の進捗を含む現在のサーバー状態を表示 |
-| `DUMP SAVE` / `DUMP LOAD` / `OPTIMIZE` | **拒否** | SYNC の完了後に再実行 |
-| `SYNC`（別のテーブル） | **拒否** | 長時間の操作は同時に 1つだけ実行できる |
 | `REPLICATION STOP` | 通常は拒否 | SYNC が内部でリーダーを停止しているため、通常は `ERROR 6029 Replication is not running` を返します。その停止より先にコマンドが成功しても、SYNC の完了時にリーダーは再開します。 |
 
-TCP/CLI と HTTP のテーブル読み取り（search、count、facet、ドキュメント GET）は、対象テーブルの同期中に拒否されます。HTTP は `503` を返します。
+読み取りの拒否は、TCP/CLI と HTTP のテーブル読み取り（search、count、facet、ドキュメント GET）に適用されます。HTTP は `503` を返します。初期化済みのテーブルは、自動ロードの試行の合間には再び応答します。
+
+テーブルの読み取りは次の順に確認し、最初に該当した失敗を返します。
+
+1. `DUMP LOAD` の実行中は `ERROR 6028 Server is loading, please try again later`。
+2. 不明なテーブルは `ERROR 4007 Table not found: <name>`、複数 DB 構成での修飾なしテーブル名は `ERROR 4007 Bare table names are not supported; use <database>.<table>: <name>`。そのテーブルが同期中の場合も、この確認が先に働きます。
+3. `SYNC` がテーブルを制限している間は `ERROR 6029 Table '<database>.<table>' is synchronizing, please try again later`。
+4. 設定済みで未ロードのテーブルは `ERROR 6029 Table '<database>.<table>' has no initial data yet, please try again later`。
 
 ## 使用シナリオ
 
@@ -212,7 +242,7 @@ TCP/CLI と HTTP のテーブル読み取り（search、count、facet、ドキ�
 ./mygramdb --config config.yaml
 ```
 
-サーバーはスナップショットをビルドせずに起動します。ログレベルが debug なら、`action=skip_auto_snapshot`（`reason=auto_initial_snapshot=false`）に続いて `action=manual_sync_required` が記録されます。TCP リスナーが接続を受け付けたら同期を開始してください。設定済みの全テーブルで初期ロードが終わるまで readiness は `not_ready` のままです。認証済みの CLI 接続を 1つ使って同期を開始し、進捗を確認します。
+`auto_initial_snapshot: false` で、復元されたダンプもない場合、サーバーはリスナーを開いて `server_listening` をログに出しますが、何も読み込みません。`SYNC` または `DUMP LOAD` でテーブルが初期化されるまで、すべての読み取りは `6029` を返し、`INFO` は `readiness_reason: Initial data has not been loaded` を報告します。最後のテーブルにデータが入ると、サーバーは `server_ready` をログに出します。認証済みの CLI 接続を 1つ使って同期を開始し、進捗を確認します。
 
 ```text
 $ mygram-cli
@@ -225,6 +255,8 @@ table=articles status=IN_PROGRESS progress=5000/10000 rows (50.0%) rate=2000 row
 127.0.0.1:11016> SYNC STATUS
 table=articles status=COMPLETED rows=10000 time=5.0s gtid=uuid:456 replication=STARTED
 ```
+
+`auto_initial_snapshot: true` なら、同じ起動でもオペレーターの操作は不要です。`INFO` は `Initial load is in progress` を報告し、ローダーが再試行を待っている間は `Initial load failed and will be retried` を報告します。ローダーがテーブルを断念すると、readiness は `Initial load failed and needs operator action` を報告し、ログに `startup_load_abandoned` が出ます。原因を直してから、そのテーブルに `SYNC <table>` を実行してください。
 
 ### シナリオ 2: マルチテーブル同期
 
@@ -320,6 +352,12 @@ table=users status=COMPLETED rows=5000 time=2.5s gtid=uuid:123 replication=START
 - MySQL の認証情報を確認
 - MySQL サーバーのログを確認
 - レプリケーションユーザーに十分な権限があることを確認
+
+### エラー `2001`: ステートメントの時間制限
+
+ソースがステートメントの時間制限（MySQL の `3024`、MariaDB の `1969`）を強制していると、スナップショットの `SELECT` が中断されます。MygramDB はこれを `2001` として報告し、ソースまたはプロキシの制限からこのアカウントを除外するよう案内します。ソースへの接続は、最初に `SET SESSION max_execution_time = 0`（MySQL）または `SET SESSION max_statement_time = 0`（MariaDB）で制限の解除を試みます。ソースがこれを拒否した場合は `session_statement_limit_not_lifted` がログに残り、アカウントのポリシーやプロキシが設定した制限は引き続き適用されます。
+
+このエラーの後、自動初期ロードはそのテーブルを断念します。アカウントを制限から除外してから、`SYNC <table>` を実行してください。
 
 ### レプリケーションの開始に失敗する
 

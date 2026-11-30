@@ -117,13 +117,14 @@ MySQL `DATETIME` carries no timezone. MygramDB uses `datetime_timezone` to decid
 ### Required MySQL Settings
 
 ```ini
+log_bin = ON
 binlog_format = ROW
 binlog_row_image = FULL
 binlog_row_metadata = FULL
 binlog_checksum = CRC32
 ```
 
-These settings belong on the MySQL or MariaDB source. MygramDB validates them at startup and on reconnect; its YAML `mysql` block does not configure the source server.
+These settings belong on the MySQL or MariaDB source. MygramDB validates them at startup and on reconnect and reports error 2008 when one is missing; its YAML `mysql` block does not configure the source server.
 
 The source must also write uncompressed binlog events: set `binlog_transaction_compression=OFF` on MySQL or `log_bin_compress=OFF` on MariaDB. On MySQL, `binlog_row_value_options` must not include `PARTIAL_JSON`.
 
@@ -137,6 +138,8 @@ enforce_gtid_consistency = ON
 For MariaDB, GTID uses MariaDB's native `domain-server-sequence` format. Set `server_id`, enable row-based binlogging, and leave `binlog_storage_engine` unset.
 
 If the source is itself a replica, enable `log_replica_updates` on MySQL or `log_slave_updates` on MariaDB so replicated changes are written to its binlog.
+
+Each source connection runs `SET SESSION max_execution_time = 0` on MySQL or `SET SESSION max_statement_time = 0` on MariaDB, so a server-wide statement time limit does not cut off the initial snapshot. The statement affects only that session and needs no extra grant. When the source refuses it, the connection stays open and MygramDB logs `session_statement_limit_not_lifted` with the native error number. A limit that is still enforced (MySQL error 3024, MariaDB error 1969) is reported as error 2001 with a hint to exempt the account from the source or proxy limit. Automatic initial loading gives up on that table after this error; correct the limit and run `SYNC <table>`.
 
 ### Required Privileges
 
@@ -241,6 +244,8 @@ tables:
         op: "IS NULL"
 ```
 
+A `value` that cannot be converted to the declared `type`, such as `value: "abc"` for `type: "int"`, is rejected with error 1004. The check runs at configuration load, in `mygramdb -t`, and in `CONFIG VERIFY`, without connecting to the source. At startup the server exits with status 78.
+
 `filters` are search-time filter columns. They do not affect which rows are indexed.
 
 ```yaml
@@ -343,7 +348,7 @@ replication:
   queue_size: 10000
 ```
 
-`auto_initial_snapshot` defaults to `false`; start the first load explicitly with `SYNC <table>` for each table you want to load. This avoids accidentally loading large tables on startup. Set it to `true` only when startup-time loading is intentional. `auto_initial_snapshot: true` requires `start_from: "snapshot"` for both single-table and multi-table deployments. `dump.load_on_startup: true` has the same requirement so replication resumes from the GTID stored in the restored dump instead of skipping changes.
+`auto_initial_snapshot` defaults to `false`; start the first load explicitly with `SYNC <table>` for each table you want to load. This avoids accidentally loading large tables on startup. Set it to `true` only when startup-time loading is intentional. With `replication.enable: true`, `auto_initial_snapshot: true` requires `start_from: "snapshot"`, for single-table and multi-table deployments alike. `dump.load_on_startup: true` has the same requirement so replication resumes from the GTID stored in the restored dump instead of skipping changes. With replication disabled, both combinations are accepted and `start_from` is neither validated nor used.
 
 `start_from` accepts:
 
@@ -356,6 +361,16 @@ replication:
 MySQL GTID transaction numbers must be below `2^63−1`; MariaDB uses its separate `domain-server-seq` grammar. A single MySQL `UUID:txn` or `UUID:tag:txn` position means through that transaction. A malformed `gtid=...` value, including one holding only separators such as `gtid=,`, is rejected during config validation.
 
 If replay can include TABLE_MAP events written before the source enabled `binlog_row_metadata=FULL`, run `SYNC` for every replicated table after changing the source setting.
+
+### Startup and Readiness
+
+The TCP listener, and the HTTP listener when enabled, open before the initial load. A table that has no data yet rejects reads with error 6029 (HTTP 503), so check readiness before sending queries: `GET /health/ready`, or the `readiness` field of the TCP `INFO` reply, which carries a `readiness_reason` line while the server is not ready. `mygram-cli --wait-ready INFO` blocks until the reply reports ready.
+
+With `auto_initial_snapshot: true`, or `dump.load_on_startup: true` when no dump is restored, tables load in the background one at a time in configuration order, each from its own consistent snapshot. A dump restored at startup completes before the listeners open. The server stays not ready until every table has initial data.
+
+The automatic loader retries source failures 2000, 2002, and 2004. The first retry waits 5 seconds and the delay doubles with each consecutive failure, up to 300 seconds. After the fifth retryable failure past the snapshot query, or on a permanent failure, loading of that table stops and the log shows `startup_load_abandoned` at error level with the table, error code, message, and budget used. The process keeps running; correct the cause and run `SYNC <table>`. While an automatic attempt is in flight, `SYNC`, `DUMP SAVE`, `DUMP LOAD`, `OPTIMIZE`, and `REPLICATION START` return error 4011, so run the manual command between attempts or after the loader finishes.
+
+The log records `server_listening` once the listeners are open and `server_ready` once every configured table has initial data. With neither automatic loading nor a startup dump, tables stay empty until `SYNC` or `DUMP LOAD` initializes them, and `server_ready` is logged when the last table is initialized.
 
 ## Memory
 
@@ -577,7 +592,7 @@ dump:
 | `default_filename` | File used by `DUMP SAVE` when no path is given; `DUMP SAVE .` is refused |
 | `restore_memory_budget_mb` | Bounds the total staged data during a V2 restore |
 | `restore_max_section_mb` | Bounds one encoded V2 section |
-| `load_on_startup` | Tries the default dump before a MySQL snapshot, validates the source identity and GTID, and falls back to MySQL if the dump cannot be loaded. Requires `replication.start_from: "snapshot"` |
+| `load_on_startup` | Tries the default dump before a MySQL snapshot, validates the source identity and GTID, and falls back to MySQL if the dump cannot be loaded. With replication enabled, requires `replication.start_from: "snapshot"` |
 
 `DUMP SAVE` rejects documents that exceed the restore limits instead of writing a dump that cannot be loaded. Every configured table must have completed its initial load before `DUMP SAVE`, otherwise it returns error 6029. In a MySQL-enabled build with a binlog reader, a GTID position is also required, and a missing position returns 6029.
 
@@ -594,7 +609,7 @@ network:
     - "10.0.0.0/8"
 ```
 
-If `allow_cidrs` is empty or omitted, connections are denied. Add only the application server and operator networks that need access. MygramDB has no native TLS, so terminate TLS at a reverse proxy or load balancer when needed. Administrative commands use `api.admin_token`; ordinary search endpoints remain protected by the bind address and CIDR allowlist.
+If `allow_cidrs` is empty or omitted, connections are denied. Add only the application server and operator networks that need access. MygramDB has no native TLS, so terminate TLS at a reverse proxy or load balancer when needed. Administrative commands use `api.admin_token`; ordinary search endpoints remain protected by the bind address and CIDR allowlist. The allowlist also applies to the health endpoints, so a probe running on the same host needs `127.0.0.1/32` (and `::1/128` when `localhost` resolves over IPv6).
 
 IPv4-mapped IPv6 CIDRs with prefixes shorter than `/96` are rejected because they do not map to a valid IPv4 range. Prefixes from `/96` through `/128` are folded into the corresponding IPv4 range.
 
@@ -614,6 +629,43 @@ logging:
 ```
 
 `file: ""` logs to stdout, which is the recommended mode for Docker and systemd.
+
+## Command-Line Options
+
+`mygramdb` takes a configuration file path, either with `-c` or as a single positional argument. No option overrides a configuration key; the only override mechanism is the environment variables described above.
+
+| Option | Effect |
+|--------|--------|
+| `-c`, `--config <file>` | Configuration file to load |
+| `-d`, `--daemon` | Daemonize. Relative paths in `dump.dir`, `logging.file`, `mysql.ssl_ca`, `mysql.ssl_cert`, `mysql.ssl_key`, `api.unix_socket.path`, and each `tables[].synonyms.file` are made absolute first |
+| `-t`, `--config-test` | Load and validate the configuration and the files it references, print a summary, and exit without connecting to MySQL |
+| `--check-source` | Run the `-t` validation, then connect to the source once and run the startup source and table checks |
+| `-s`, `--schema <file>` | Validate the configuration against this schema in addition to the built-in one |
+| `-h`, `--help` | Print usage and exit 0 |
+| `-v`, `--version` | Print the version and exit 0 |
+| `--print-surface` | Print the external surface snapshot and exit 0 without reading a configuration file |
+
+`--check-source` ignores `-d`, runs once even when repeated or combined with `-t`, and reports one of these outcomes:
+
+- `Source check skipped: this configuration does not connect to MySQL` and exit 0, when replication, automatic initial loading, and startup dump restore are all disabled.
+- A failed connection writes `[<code description> (<code>)] Failed to connect to MySQL: <client error>` to stderr.
+- `Source requirement checks skipped: replication is disabled` and exit 0, when the connection succeeds and replication is disabled.
+- With replication enabled, server requirements are checked first and a failure is reported alone. Otherwise each configured table is checked, and one line `[<code description> (<code>)] <message>` is written to stderr per failing table in configuration order. Messages start with `Connection validation failed: ` for the server and `Table '<database>.<table>' does not meet the table requirements: ` for a table. The first diagnostic determines the exit status.
+- `Source meets the requirements` and exit 0 when every check passes.
+
+The check covers the connection and source-validation stage of startup. Dump restore, reader initialization, and opening the listeners happen only in a normal start.
+
+### Exit Status
+
+| Status | Condition |
+|--------|-----------|
+| 0 | Normal exit, graceful startup cancellation, or a successful check, including a skipped source check |
+| 78 | Argument, configuration file, configuration validation, or table initialization failure; an invalid TLS or synonym file reference found by `-t`; refusal to run as root; source authentication failure (2003); a diagnosed source requirement failure such as missing grants, an unsupported source setting, or an incompatible table |
+| 1 | Anything else: an unreachable source, a source check that returns 2000, 2001, 2002, or 2004, log or dump directory setup failure, daemonization failure, reader initialization or start failure, or a listener bind failure |
+
+With `-d`, the launcher exits 0 once it hands off to the daemon; a later daemon error does not change that status.
+
+Status 78 means the same start will fail again. The systemd units shipped in the packages and in `support/systemd` set `RestartPreventExitStatus=78` next to `Restart=on-failure`, so a configuration error stops the service instead of looping. A hand-written unit that uses `Restart=on-failure` should add the same line. After fixing the cause, start the service again.
 
 ## Runtime Variables
 

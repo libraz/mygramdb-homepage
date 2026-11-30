@@ -31,7 +31,7 @@ The **index** finds candidate documents fast. The **document store** (`DocumentS
 
 - **BinlogReader** -- Connects to MySQL as a replica and receives the GTID-based binlog stream. The bytes are decoded into row-level events (INSERT, UPDATE, DELETE) by [libmybinlog](/docs/binlog-decoding), a separate library.
 - **Index** -- In-memory n-gram index. Maps n-gram strings to posting lists (sorted document ID sets).
-- **DocumentStore** -- Maps internal DocIDs to MySQL primary keys and stores filter-column values and normalized text. It stores each filter-column name once; each document keeps its values in a small vector keyed by column ID, avoiding a copy of every name in every document.
+- **DocumentStore** -- Maps internal DocIDs to MySQL primary keys and stores filter-column values and normalized text. DocIDs follow indexing order. When more than 65,536 documents are out of primary-key order, the server logs `primary_key_order_exceptions_high` once; `SYNC` of the table reassigns the IDs in primary-key order. It stores each filter-column name once; each document keeps its values in a small vector keyed by column ID, avoiding a copy of every name in every document.
 - **SearchHandler** -- Parses queries, executes the search pipeline, manages the query cache, and reads candidate text in bounded chunks for text-heavy stages.
 - **Dump** -- A periodic write of the index state and GTID position to a dump file, so a restart does not need a full rebuild.
 
@@ -41,7 +41,7 @@ MygramDB operates in three phases:
 
 ### Phase 1: Initial Snapshot
 
-When `SYNC` is run, or when `replication.auto_initial_snapshot: true` is configured, MygramDB reads the source table in a single consistent snapshot. The default is `auto_initial_snapshot: false`, so you choose when the initial MySQL read happens.
+The listeners open before any table has data. Each table is then loaded by its own `SYNC`, with its own consistent snapshot, either run by an operator or, when `replication.auto_initial_snapshot: true` is configured, by a background loader that works through the uninitialized tables one at a time in configuration order. Reads of a table without data return `6029` until its load completes. The default is `auto_initial_snapshot: false`, so you choose when the initial MySQL read happens.
 
 The following sequence shows the MySQL path:
 
@@ -103,13 +103,13 @@ A **write-ahead log** records every change sequentially as it happens. MygramDB 
 
 1. A background scheduler periodically serializes the full index, document store, and current GTID position to disk.
 2. With `dump.load_on_startup: true`, MygramDB tries `dump.dir/default_filename` at startup. A successful restore resumes binlog replication from the saved GTID; this mode requires `replication.start_from: snapshot`.
-3. Events between that GTID and the current MySQL position are replayed automatically. If the dump fails validation, startup falls back to a MySQL initial snapshot.
+3. Events between that GTID and the current MySQL position are replayed automatically. If the dump fails validation, the listeners open without data and each table is loaded in the background by a `SYNC`.
 
 If the dump restores but startup cannot catch up to the current MySQL position, MygramDB keeps serving the restored index with replication stopped. Readiness reports `not_ready` until replication recovers. See [Snapshot and Dump Recovery](/docs/snapshot) for recovery steps.
 
 Dump writes use **atomic file operations** (write to temp file, then rename) to prevent corruption if the process is interrupted during a dump.
 
-When startup does not attempt a dump restore, enable `replication.auto_initial_snapshot` to build the initial index automatically, or run `SYNC <table>` (or `SYNC <database>.<table>` in multi-database configurations). A failed startup dump restore falls back to a MySQL initial snapshot even if `auto_initial_snapshot` is false.
+When startup does not attempt a dump restore, enable `replication.auto_initial_snapshot` to build the initial index automatically, or run `SYNC <table>` (or `SYNC <database>.<table>` in multi-database configurations). A failed startup dump restore loads each uninitialized table in the background after the listeners open, even if `auto_initial_snapshot` is false.
 
 ::: warning Not a substitute for MySQL backups
 MygramDB dump files exist to restore the search index quickly. Backups and point-in-time recovery for the source data remain MySQL's responsibility.

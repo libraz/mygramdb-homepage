@@ -117,13 +117,14 @@ MySQL の `DATETIME` は、タイムゾーン情報を持たない日時です�
 ### 必須の MySQL 設定
 
 ```ini
+log_bin = ON
 binlog_format = ROW
 binlog_row_image = FULL
 binlog_row_metadata = FULL
 binlog_checksum = CRC32
 ```
 
-これらは MySQL または MariaDB のソース側に設定します。MygramDB は起動時と再接続時に値を検証します。YAML の `mysql` セクションからは、ソースサーバーの設定を変更できません。
+これらは MySQL または MariaDB のソース側に設定します。MygramDB は起動時と再接続時に値を検証し、不足があればエラー 2008 を返します。YAML の `mysql` セクションからは、ソースサーバーの設定を変更できません。
 
 ソースは、圧縮されていない binlog イベントを書き込む必要があります。MySQL では `binlog_transaction_compression=OFF`、MariaDB では `log_bin_compress=OFF` にします。MySQL の `binlog_row_value_options` に `PARTIAL_JSON` を含めないでください。
 
@@ -137,6 +138,8 @@ enforce_gtid_consistency = ON
 MariaDB では、ネイティブの `domain-server-sequence` 形式の GTID を使います。`server_id` を設定し、ROW 形式の binlog を有効にして、`binlog_storage_engine` は未設定のままにします。
 
 ソース自体がレプリカの場合は、複製した変更を binlog に書き込むため、MySQL では `log_replica_updates`、MariaDB では `log_slave_updates` も有効にします。
+
+ソースへの接続ごとに、MySQL では `SET SESSION max_execution_time = 0`、MariaDB では `SET SESSION max_statement_time = 0` を実行します。サーバー全体に文の実行時間制限があっても、初期スナップショットが途中で打ち切られないようにするためです。この文はそのセッションだけに効き、追加の権限は不要です。ソースがこの文を拒否した場合も接続は維持され、MygramDB はネイティブのエラー番号を付けて `session_statement_limit_not_lifted` をログに出します。制限が残ったままの場合（MySQL のエラー 3024、MariaDB のエラー 1969）は、ソースまたはプロキシの制限からこのアカウントを除外するヒントを添えて、エラー 2001 として報告されます。自動初期ロードはこのエラーでそのテーブルを断念します。制限を直したあとで `SYNC <table>` を実行してください。
 
 ### 必須権限
 
@@ -245,6 +248,8 @@ tables:
         op: "IS NULL"
 ```
 
+宣言した `type` に変換できない `value`（たとえば `type: "int"` に対する `value: "abc"`）は、エラー 1004 で拒否されます。この検査は設定の読み込み時、`mygramdb -t`、`CONFIG VERIFY` で実行され、ソースには接続しません。起動時にはステータス 78 で終了します。
+
 `filters` は検索時の絞り込み用カラムです。どの行をインデックス化するかには影響しません。
 
 ```yaml
@@ -349,7 +354,7 @@ replication:
 
 `auto_initial_snapshot` のデフォルトは `false` です。初回ロードは、読み込みたいテーブルごとに `SYNC <table>` を明示的に実行します。起動時に大きなテーブルを意図せず読み込むことを避けるためです。起動時のロードが必要な場合だけ `true` にしてください。
 
-`auto_initial_snapshot: true` には、単一テーブル構成でも複数テーブル構成でも `start_from: "snapshot"` が必要です。`dump.load_on_startup: true` にも同じ条件があります。復元したダンプに保存された GTID からレプリケーションを再開し、変更を取りこぼさないためです。
+`replication.enable: true` の場合、`auto_initial_snapshot: true` には、単一テーブル構成でも複数テーブル構成でも `start_from: "snapshot"` が必要です。`dump.load_on_startup: true` にも同じ条件があります。復元したダンプに保存された GTID からレプリケーションを再開し、変更を取りこぼさないためです。レプリケーションが無効の場合、どちらの組み合わせも受け付けられ、`start_from` は検証も使用もされません。
 
 `start_from` には次の値を指定できます。
 
@@ -362,6 +367,16 @@ replication:
 MySQL GTID のトランザクション番号は `2^63−1` 未満でなければなりません。MariaDB は別形式の `domain-server-seq` を使います。MySQL で `UUID:txn` や `UUID:tag:txn` と書いた位置は、そのトランザクションまでを意味します。`gtid=...` の値がどちらの形式にも合わない場合は、`gtid=,` のように区切り文字しかない値も含めて、設定検証で拒否されます。
 
 ソースが `binlog_row_metadata=FULL` を有効にする前に書かれた TABLE_MAP イベントを再生する可能性がある場合は、ソース設定を変えた後、レプリケーション対象の全テーブルで `SYNC` を実行してください。
+
+### 起動と準備完了
+
+TCP リスナーと、有効な場合は HTTP リスナーは、初期ロードより前に開きます。データのないテーブルへの読み取りはエラー 6029（HTTP 503）で拒否されるため、クエリを送る前に準備完了を確認します。`GET /health/ready` か、TCP `INFO` の `readiness` フィールドを使います。準備未完了の間、`INFO` には `readiness_reason` の行が付きます。`mygram-cli --wait-ready INFO` は、応答が ready になるまで待ちます。
+
+`auto_initial_snapshot: true` の場合（ダンプを復元しなかったときは `dump.load_on_startup: true` でも）、テーブルは設定の記述順に 1 つずつバックグラウンドで読み込まれ、それぞれ独自の一貫したスナップショットを使います。起動時に復元するダンプは、リスナーが開く前に完了します。全テーブルに初期データが入るまで、サーバーは準備未完了のままです。
+
+自動ローダーは、ソース側のエラー 2000、2002、2004 を再試行します。最初の再試行までは 5 秒待ち、連続して失敗するたびに待ち時間を倍にして、上限は 300 秒です。スナップショットのクエリ送信後に再試行可能な失敗が 5 回続いた場合、または恒久的な失敗の場合は、そのテーブルのロードを打ち切り、テーブル、エラーコード、メッセージ、使用した試行回数を添えて `startup_load_abandoned` をエラーレベルでログに出します。プロセスは動き続けるので、原因を直して `SYNC <table>` を実行してください。自動ロードの試行が進行中の間は、`SYNC`、`DUMP SAVE`、`DUMP LOAD`、`OPTIMIZE`、`REPLICATION START` がエラー 4011 を返します。手動のコマンドは、試行の合間かローダーが終わった後に実行します。
+
+ログには、リスナーが開いた時点で `server_listening`、設定した全テーブルに初期データが入った時点で `server_ready` が 1 回ずつ出ます。自動ロードも起動時ダンプも使わない場合、テーブルは `SYNC` か `DUMP LOAD` で初期化するまで空のままで、最後のテーブルが初期化された時点で `server_ready` が出ます。
 
 ## メモリ
 
@@ -590,7 +605,7 @@ dump:
 | `default_filename` | パスを指定しない `DUMP SAVE` が使うファイル名。`DUMP SAVE .` は拒否される |
 | `restore_memory_budget_mb` | V2 の復元時に段階的に保持するデータ全体の上限 |
 | `restore_max_section_mb` | V2 ダンプの 1 セクションの上限 |
-| `load_on_startup` | MySQL のスナップショットより前にデフォルトのダンプを試し、ソース識別子と GTID を検証する。読み込めない場合は MySQL に切り替える。`replication.start_from: "snapshot"` が必要 |
+| `load_on_startup` | MySQL のスナップショットより前にデフォルトのダンプを試し、ソース識別子と GTID を検証する。読み込めない場合は MySQL に切り替える。レプリケーションが有効な場合は `replication.start_from: "snapshot"` が必要 |
 
 `DUMP SAVE` は、復元上限を超えるドキュメントを拒否します。読み込めないダンプは保存されません。設定済みの全テーブルで初期ロードが完了するまで、`DUMP SAVE` はエラー 6029 を返します。MySQL 対応ビルドで binlog リーダーがある場合は GTID 位置も必要で、取得できていないときは同じ 6029 を返します。
 
@@ -607,7 +622,7 @@ network:
     - "10.0.0.0/8"
 ```
 
-`allow_cidrs` が空または未設定の場合、接続は拒否されます。アクセスが必要なアプリケーションサーバーと運用ネットワークだけを追加してください。MygramDB にはネイティブ TLS がないため、必要に応じてリバースプロキシやロードバランサーで TLS を終端してください。管理コマンドは `api.admin_token` で認証します。通常の検索エンドポイントは、バインドアドレスと CIDR 許可リストで保護されます。
+`allow_cidrs` が空または未設定の場合、接続は拒否されます。アクセスが必要なアプリケーションサーバーと運用ネットワークだけを追加してください。MygramDB にはネイティブ TLS がないため、必要に応じてリバースプロキシやロードバランサーで TLS を終端してください。管理コマンドは `api.admin_token` で認証します。通常の検索エンドポイントは、バインドアドレスと CIDR 許可リストで保護されます。許可リストはヘルスエンドポイントにも適用されるため、同一ホストから実行するプローブには `127.0.0.1/32`（`localhost` が IPv6 に解決される場合は `::1/128` も）が必要です。
 
 プレフィックスが `/96` より短い IPv4-mapped IPv6 CIDR は、有効な IPv4 範囲に対応しないため拒否されます。`/96` から `/128` までは、対応する IPv4 範囲に変換されます。
 
@@ -627,6 +642,43 @@ logging:
 ```
 
 `file: ""` はログを標準出力へ出します。Docker や systemd では、この設定を推奨します。
+
+## コマンドラインオプション
+
+`mygramdb` は、`-c` または 1 つの位置引数で設定ファイルのパスを受け取ります。設定キーを上書きするオプションはありません。上書きの手段は、前述の環境変数だけです。
+
+| オプション | 動作 |
+|-----------|------|
+| `-c`, `--config <file>` | 読み込む設定ファイル |
+| `-d`, `--daemon` | デーモン化します。先に `dump.dir`、`logging.file`、`mysql.ssl_ca`、`mysql.ssl_cert`、`mysql.ssl_key`、`api.unix_socket.path`、各 `tables[].synonyms.file` の相対パスを絶対パスにします |
+| `-t`, `--config-test` | 設定と、設定が参照するファイルを検証し、概要を表示して、MySQL に接続せず終了します |
+| `--check-source` | `-t` と同じ検証をしたあと、ソースに 1 回接続し、起動時のソース要件とテーブル要件の検査を実行します |
+| `-s`, `--schema <file>` | 組み込みスキーマに加えて、このスキーマでも設定を検証します |
+| `-h`, `--help` | 使い方を表示して、終了コード 0 で終了します |
+| `-v`, `--version` | バージョンを表示して、終了コード 0 で終了します |
+| `--print-surface` | 設定ファイルを読まずに、外部インターフェースのスナップショットを表示して、終了コード 0 で終了します |
+
+`--check-source` は `-d` を無視します。繰り返し指定したり `-t` と併用したりしても実行は 1 回です。結果は次のとおりです。
+
+- レプリケーション、自動初期ロード、起動時ダンプ復元がすべて無効の場合は、`Source check skipped: this configuration does not connect to MySQL` を表示し、終了コード 0 で終了します。
+- 接続に失敗した場合は、`[<code description> (<code>)] Failed to connect to MySQL: <client error>` を標準エラーに 1 行出力します。
+- 接続に成功してレプリケーションが無効の場合は、`Source requirement checks skipped: replication is disabled` を表示し、終了コード 0 で終了します。
+- レプリケーションが有効な場合は、先にサーバー要件を検査し、失敗はそれだけを報告します。通過したら設定済みの各テーブルを検査し、失敗したテーブルごとに `[<code description> (<code>)] <message>` を、設定の記述順に標準エラーへ 1 行ずつ出力します。メッセージの先頭は、サーバーでは `Connection validation failed: `、テーブルでは `Table '<database>.<table>' does not meet the table requirements: ` です。最初の診断が終了ステータスを決めます。
+- すべての検査を通過した場合は、`Source meets the requirements` を表示し、終了コード 0 で終了します。
+
+この検査が対象とするのは、起動処理のうち接続とソース検証の段階までです。ダンプの復元、リーダーの初期化、リスナーを開く処理は、通常の起動でだけ行われます。
+
+### 終了ステータス
+
+| ステータス | 条件 |
+|-----------|------|
+| 0 | 正常終了、起動中の正常なキャンセル、または検査の成功（ソース検査のスキップを含む） |
+| 78 | 引数、設定ファイル、設定の検証、テーブル初期化の失敗。`-t` が見つけた TLS または同義語ファイル参照の誤り。root での実行拒否。ソースの認証失敗（2003）。権限不足、未対応のソース設定、互換性のないテーブルなど、原因が特定できたソース要件の失敗 |
+| 1 | それ以外。ソースに到達できない場合、2000・2001・2002・2004 を返すソース検査、ログまたはダンプディレクトリの準備失敗、デーモン化の失敗、リーダーの初期化または開始の失敗、リスナーのバインド失敗など |
+
+`-d` を指定した場合、ランチャーはデーモンへ引き継いだ時点で終了コード 0 で終了します。その後にデーモンで起きたエラーは、このステータスを変えません。
+
+ステータス 78 は、同じ起動をやり直しても再び失敗することを意味します。パッケージ同梱の systemd ユニットと `support/systemd` のユニットは、`Restart=on-failure` と並べて `RestartPreventExitStatus=78` を設定しているため、設定エラーでは再起動を繰り返さずサービスが止まります。`Restart=on-failure` を使う自作のユニットにも、同じ行を追加してください。原因を直したら、サービスを再度起動します。
 
 ## ランタイム変数
 
