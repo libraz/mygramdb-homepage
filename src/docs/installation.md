@@ -9,17 +9,22 @@ head:
 
 # Installation
 
-::: info Which method to choose
-Use the RPM on RHEL/AlmaLinux/Rocky Linux, the DEB on Ubuntu, and Docker for evaluation or container platforms. Build from source when you are developing or need a custom build.
-:::
+| Method | When to use | What you get |
+| --- | --- | --- |
+| [RPM package](#install-a-package) | RHEL/AlmaLinux/Rocky Linux 9 or 10 hosts | Binaries in `/usr/bin`, an example configuration, a systemd unit, the `mygramdb` service user, and its data, dump, and log directories |
+| [DEB package](#install-a-package) | Ubuntu 22.04 or 24.04 hosts | The same layout as the RPM |
+| [Docker image](#docker) | Evaluation and container platforms | A `linux/amd64` and `linux/arm64` image that runs as a non-root user |
+| [Build from source](#build-from-source) | Development or a custom build | Binaries under `/usr/local` by default; you create the service user, directories, and unit yourself |
 
-## RPM Package (Recommended)
+## Install a Package {#install-a-package}
 
-For RHEL, AlmaLinux, Rocky Linux 9/10, download the package for your architecture (`x86_64` or `aarch64`) from [GitHub Releases](https://github.com/libraz/mygram-db/releases/latest).
+Download the package for your distribution and architecture from [GitHub Releases](https://github.com/libraz/mygram-db/releases/latest): `x86_64` or `aarch64` RPMs for RHEL, AlmaLinux, and Rocky Linux 9/10, and `amd64` or `arm64` DEBs built for Ubuntu 22.04 (Jammy) or 24.04 (Noble).
 
-The package needs the MySQL 8.4 client libraries (`libmysqlclient.so.24`). Install them from the MySQL repository, then install MygramDB with `dnf`, which resolves dependencies. `rpm -i` does not:
+The RPM needs the MySQL 8.4 client libraries (`libmysqlclient.so.24`). Install them from the MySQL repository, then install MygramDB with `dnf`, which resolves dependencies. `rpm -i` does not.
 
-```bash
+::: code-group
+
+```bash [RHEL / AlmaLinux / Rocky Linux]
 sudo dnf install -y https://dev.mysql.com/get/mysql84-community-release-el$(rpm -E %rhel)-1.noarch.rpm
 sudo dnf module disable -y mysql
 
@@ -30,11 +35,25 @@ sudo dnf install -y ./mygramdb-*.el9.x86_64.rpm
 sudo dnf install -y ./mygramdb-*.el10.aarch64.rpm
 ```
 
-This installs:
-- `/usr/bin/mygramdb` - Server binary
-- `/usr/bin/mygram-cli` - CLI client
-- `/etc/mygramdb/config.yaml.example` - Configuration template
-- systemd service file
+```bash [Ubuntu]
+# x86_64
+sudo apt install ./mygramdb_*_amd64.deb
+
+# ARM64
+sudo apt install ./mygramdb_*_arm64.deb
+```
+
+:::
+
+Both packages install:
+
+| Path | Contents |
+| --- | --- |
+| `/usr/bin/mygramdb` | Server binary |
+| `/usr/bin/mygram-cli` | CLI client |
+| `/etc/mygramdb/config.yaml.example` | Configuration template |
+| `mygramdb.service` | systemd unit |
+| `/var/lib/mygramdb`, `/var/lib/mygramdb/dumps`, `/var/log/mygramdb` | Data, dump, and log directories owned by the `mygramdb` service user |
 
 Create and edit the service configuration before starting it:
 
@@ -64,60 +83,39 @@ docker run -d \
   ghcr.io/libraz/mygram-db:1.14.0
 ```
 
-Available tags:
-- `ghcr.io/libraz/mygram-db:1.14.0`
-- `ghcr.io/libraz/mygram-db:1.14` (newest 1.14.x)
-- `ghcr.io/libraz/mygram-db:1` (newest 1.x)
-- `ghcr.io/libraz/mygram-db:latest`
+| Tag | Points to |
+| --- | --- |
+| `ghcr.io/libraz/mygram-db:1.14.0` | This exact release |
+| `ghcr.io/libraz/mygram-db:1.14` | The newest 1.14.x |
+| `ghcr.io/libraz/mygram-db:1` | The newest 1.x |
+| `ghcr.io/libraz/mygram-db:latest` | The newest release |
 
-Supports both `linux/amd64` and `linux/arm64`. The image is based on Ubuntu 26.04.
-
-## DEB Package
-
-For Ubuntu 22.04 (Jammy) and 24.04 (Noble), download the `amd64` or `arm64` package built for your release:
-
-```bash
-# x86_64
-sudo apt install ./mygramdb_*_amd64.deb
-
-# ARM64
-sudo apt install ./mygramdb_*_arm64.deb
-```
-
-The package installs `/etc/mygramdb/config.yaml.example` and creates the service user, data directory, dump directory, and log directory. Copy and edit the configuration before starting the service:
-
-```bash
-sudo cp /etc/mygramdb/config.yaml.example /etc/mygramdb/config.yaml
-sudoedit /etc/mygramdb/config.yaml
-```
-
-Then start the service:
-
-```bash
-sudo systemctl enable --now mygramdb
-```
+The image supports both `linux/amd64` and `linux/arm64`, is based on Ubuntu 26.04, and runs as the `mygramdb` user (UID 1000).
 
 ## Build from Source
 
 ### Prerequisites
 
-**RHEL/AlmaLinux/Rocky Linux:**
-```bash
+The build requires CMake 3.18 or later. Install the compiler and libraries for your platform:
+
+::: code-group
+
+```bash [RHEL / AlmaLinux / Rocky Linux]
 sudo dnf install -y gcc-c++ cmake git mysql-community-devel libicu-devel zlib-devel readline-devel
 ```
 
-`mysql-community-devel` comes from the MySQL 8.4 repository set up in the RPM section above.
-
-**Ubuntu/Debian:**
-```bash
+```bash [Ubuntu / Debian]
 sudo apt-get update
 sudo apt-get install -y pkg-config libmysqlclient-dev libicu-dev zlib1g-dev libreadline-dev cmake g++ git
 ```
 
-**macOS:**
-```bash
+```bash [macOS]
 brew install cmake mysql-client@8.4 icu4c pkg-config
 ```
+
+:::
+
+On RHEL, AlmaLinux, and Rocky Linux, `mysql-community-devel` comes from the MySQL 8.4 repository set up in [Install a Package](#install-a-package).
 
 ### Build
 
@@ -127,7 +125,7 @@ cd mygram-db
 make
 ```
 
-The build requires CMake 3.18 or later and fetches its pinned dependencies, including the binlog decoder libmybinlog, from GitHub. For an offline build, point `MYBINLOG_SOURCE_DIR` at a local libmybinlog checkout:
+The build fetches its pinned dependencies, including the binlog decoder libmybinlog, from GitHub. For an offline build, point `MYBINLOG_SOURCE_DIR` at a local libmybinlog checkout:
 
 ```bash
 make MYBINLOG_SOURCE_DIR=/path/to/libmybinlog
@@ -143,7 +141,7 @@ The prefix defaults to `/usr/local`; override it with `make PREFIX=/opt/mygramdb
 
 ## Running as a Service
 
-If you built from source (RPM already includes the service):
+These steps apply to source builds; the packages already include the service user, directories, and unit.
 
 ### Create User
 
@@ -179,25 +177,25 @@ sudo journalctl -u mygramdb -f
 
 ## Check the Configuration
 
-Validate the file before starting the service. `-t` checks the configuration and the files it references without connecting to MySQL; `--check-source` also connects once and runs the startup source and table checks:
+Validate the file before starting the service:
 
-```bash
-mygramdb -c /etc/mygramdb/config.yaml -t
-mygramdb -c /etc/mygramdb/config.yaml --check-source
-```
+| Command | What it checks |
+| --- | --- |
+| `mygramdb -c /etc/mygramdb/config.yaml -t` | The configuration and the files it references, without connecting to MySQL |
+| `mygramdb -c /etc/mygramdb/config.yaml --check-source` | The same, then connects once and runs the startup source and table checks |
 
 The binary exits with status 78 for configuration and source-requirement errors and 1 for other failures; see [Command-Line Options](/docs/configuration#command-line-options). The units shipped in the packages and in `support/systemd` set `RestartPreventExitStatus=78` so a configuration error stops the service instead of restarting it every 5 seconds. A hand-written unit that uses `Restart=on-failure` should add that line.
 
 ## Verify Installation
 
-::: info What is still needed after installing
-Installing the package or pulling the image does not load any searchable data. Configure the MySQL source requirements, the target tables, and the allowed network range, then run `SYNC <table>` once to build the index from existing rows, and wait for `mygram-cli --wait-ready INFO` before querying. See [MySQL Replication](/docs/replication) for source settings.
-:::
-
 ```bash
 mygramdb --help
 mygram-cli --help
 ```
+
+::: info What is still needed after installing
+Installing the package or pulling the image does not load any searchable data. Configure the MySQL source requirements, the target tables, and the allowed network range, then run `SYNC <table>` once to build the index from existing rows, and wait for `mygram-cli --wait-ready INFO` before querying. See [MySQL Replication](/docs/replication) for source settings and [Getting Started](/docs/getting-started) for the full first-run path.
+:::
 
 ## Security Note
 
@@ -209,9 +207,6 @@ MygramDB **refuses to run as root** for security. Always run it as a dedicated n
 
 - [Configuration](/docs/configuration) - Configure your instance
 - [Query Guide](/docs/queries) - Learn the search syntax
-
-## Detailed Documentation
-
 - [Docker Deployment](/docs/docker-deployment)
 - [Operations Guide](/docs/operations)
 - [Upgrade to v1.14](/docs/upgrade-v1.14)

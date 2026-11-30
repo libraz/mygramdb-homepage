@@ -9,37 +9,65 @@ head:
 
 # Getting Started
 
-This guide installs the package, loads existing MySQL rows, and runs a search. For Docker, use the [Docker Deployment Guide](/docs/docker-deployment), which includes the required container settings.
+This guide installs the package, loads existing MySQL rows, and runs a first search. Your application keeps writing to MySQL; MygramDB follows the binlog and answers search queries.
 
-## Prerequisites
+<DocDiagram name="deployment-topology" alt="The application keeps writing to MySQL or MariaDB as before, MygramDB follows the GTID binlog stream to maintain an in-memory search index, and the application sends only search queries to MygramDB over TCP 11016 or HTTP 8080." />
 
-- MySQL 8.4/9.7/26.x with GTID enabled, or MariaDB 10.11+/11.x/12.x
-- RHEL/AlmaLinux/Rocky Linux 9 or 10, or Ubuntu 22.04/24.04
-- A MySQL replication account with `SELECT`, `REPLICATION SLAVE`, and `REPLICATION CLIENT` privileges
+::: tip Using Docker?
+The [Quick Start on the home page](/#quick-start) runs the image with environment variables, and the [Docker Deployment Guide](/docs/docker-deployment) covers the required container settings. Steps 1 and 2 below apply to Docker as well.
+:::
 
-MygramDB follows the source binlog and maintains an in-memory search index. Configure the source with row-based binlogging, full row images and row metadata, CRC32 binlog checksums, and the other requirements in [MySQL Replication](/docs/replication).
+## 1. Check the Prerequisites {#prerequisites}
+
+| Requirement | Supported |
+| --- | --- |
+| Source database | MySQL 8.4, 9.7, or 26.x with GTID enabled; MariaDB 10.11+, 11.x, or 12.x |
+| Host OS for the packages | RHEL/AlmaLinux/Rocky Linux 9 or 10; Ubuntu 22.04 or 24.04 |
+| Replication account | `SELECT` on the searchable tables, plus `REPLICATION SLAVE` and `REPLICATION CLIENT` |
 
 ::: info What is a GTID?
 A **GTID** identifies a transaction in the MySQL or MariaDB replication stream. MygramDB records the applied GTID so it can resume from the correct position after a restart.
 :::
 
-## Install a Package
+## 2. Prepare the MySQL Source {#prepare-the-source}
 
-Download the package for your operating system and architecture from [GitHub Releases](https://github.com/libraz/mygram-db/releases/latest).
+MygramDB refuses to start against a source that does not meet its binlog requirements. Check these settings on the source:
 
-For RHEL, AlmaLinux, or Rocky Linux 9/10, install the MySQL 8.4 client libraries from the MySQL repository, then install the package with `dnf`, which resolves its dependencies:
+- `log_bin=ON` and `binlog_format=ROW`
+- `gtid_mode=ON` on MySQL (MariaDB GTIDs need no setting)
+- `binlog_row_image=FULL` and `binlog_row_metadata=FULL`
+- `binlog_checksum=CRC32`
+- Binlog event compression off
 
-```bash
+[MySQL Replication](/docs/replication#mysql-server-requirements) lists every requirement with the query that checks it and the error code a missing setting produces. Then create the replication account:
+
+```sql
+CREATE USER 'repl_user'@'%' IDENTIFIED BY 'your_password';
+GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'repl_user'@'%';
+GRANT SELECT ON myapp.articles TO 'repl_user'@'%';
+```
+
+## 3. Install the Package {#install-a-package}
+
+Download the package for your operating system and architecture from [GitHub Releases](https://github.com/libraz/mygram-db/releases/latest). On RHEL, AlmaLinux, or Rocky Linux, install the MySQL 8.4 client libraries from the MySQL repository first, then install with `dnf`, which resolves the package's dependencies:
+
+::: code-group
+
+```bash [RHEL / AlmaLinux / Rocky Linux]
 sudo dnf install -y https://dev.mysql.com/get/mysql84-community-release-el$(rpm -E %rhel)-1.noarch.rpm
 sudo dnf module disable -y mysql
 sudo dnf install -y ./mygramdb-*.el9.x86_64.rpm
 ```
 
-Use the `.el10` package on EL10, and the `aarch64` package on ARM. For Ubuntu 22.04/24.04, install the matching architecture package:
-
-```bash
+```bash [Ubuntu]
 sudo apt install ./mygramdb_*_amd64.deb
 ```
+
+:::
+
+Use the `.el10` package on EL10, and the `aarch64` (RPM) or `arm64` (DEB) package on ARM. The [Installation Guide](/docs/installation) covers every package, the Docker image, and source builds.
+
+## 4. Configure MygramDB {#configure}
 
 The package installs an example configuration but does not create the active configuration. Copy it and edit the MySQL credentials, database, and table settings:
 
@@ -72,11 +100,14 @@ network:
     - "127.0.0.1/32"
 ```
 
-`replication.server_id` must be unique among MySQL replicas and MygramDB instances connected to the same source. `network.allow_cidrs` is required; an empty list denies all connections. Add only the client addresses that need access.
+| Key | What to set |
+| --- | --- |
+| `replication.server_id` | A value unique among the MySQL replicas and MygramDB instances connected to the same source |
+| `network.allow_cidrs` | Required. Add only the client addresses that need access; an empty list denies all connections |
 
-## Start the Service
+To check the file before starting, run `mygramdb -c /etc/mygramdb/config.yaml -t`. Use `--check-source` in place of `-t` to also connect to the source once and run the startup source and table checks from step 2.
 
-After editing the configuration, start MygramDB:
+## 5. Start the Service {#start-the-service}
 
 ```bash
 sudo systemctl enable --now mygramdb
@@ -85,9 +116,11 @@ sudo systemctl status mygramdb
 
 Package installations create a dedicated non-root service user. MygramDB refuses to run as root.
 
-The listeners open before any data is loaded. A table without data rejects reads with error 6029 (HTTP 503), so an open port does not mean the server can answer queries. To check a configuration before starting, run `mygramdb -c /etc/mygramdb/config.yaml -t`; if the service stops right after start, read the log with `sudo journalctl -u mygramdb`. A configuration error exits with status 78, and the shipped unit does not restart it.
+If the service stops right after start, read the log with `sudo journalctl -u mygramdb`. A configuration error exits with status 78, and the shipped unit does not restart it.
 
-## Load and Search Data
+The listeners open before any data is loaded. A table without data rejects reads with error 6029 (HTTP 503), so an open port does not mean the server can answer queries yet.
+
+## 6. Load the Existing Rows {#load-the-existing-rows}
 
 Connect to the local TCP API and start the initial load:
 
@@ -105,14 +138,20 @@ table=articles status=IN_PROGRESS progress=<done>/<total> rows (<percent>%) rate
 END
 ```
 
-`SYNC` runs the initial snapshot: it reads the table's existing rows from MySQL and builds the index. Afterward, binlog replication keeps the index current. Run `SYNC STATUS` until the table reports `status=COMPLETED`. Once every table has data, `INFO` reports `readiness: ready`; until then it reports `readiness: not_ready` with a `readiness_reason` line. Search after that point:
+`SYNC` runs the initial snapshot: it reads the table's existing rows from MySQL and builds the index. Afterward, binlog replication keeps the index current. Run `SYNC STATUS` until the table reports `status=COMPLETED`. Once every table has data, `INFO` reports `readiness: ready`; until then it reports `readiness: not_ready` with a `readiness_reason` line.
+
+::: tip Load automatically at startup
+With `replication.auto_initial_snapshot: true`, the server loads the tables itself after start, one at a time in configuration order. Wait for readiness before querying, with `mygram-cli --wait-ready INFO` or `GET /health/ready`; see [Startup and Readiness](/docs/configuration#startup-and-readiness).
+:::
+
+## 7. Run the First Search {#first-search}
 
 ```mygram
 127.0.0.1:11016> SEARCH articles hello world
 OK RESULTS 3 101 205 387
 ```
 
-With `replication.auto_initial_snapshot: true`, the server loads the tables itself after start, one at a time in configuration order. Wait for readiness before querying, with `mygram-cli --wait-ready INFO` or `GET /health/ready`; see [Startup and Readiness](/docs/configuration#startup-and-readiness).
+`OK RESULTS` is followed by the total match count and the primary keys of the returned rows.
 
 If a search returns no results, confirm that synchronization completed, the source table contains the term, and `text_source.column` names the intended column. With multiple configured databases, qualify the table as `SEARCH app_db.articles hello world`.
 
