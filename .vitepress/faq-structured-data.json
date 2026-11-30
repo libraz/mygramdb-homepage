@@ -1,0 +1,30 @@
+{
+  "en": [
+    {
+      "q": "Why is my MySQL FULLTEXT search so slow?",
+      "a": "MySQL FULLTEXT latency depends on the query, data, sorting, buffer-pool state, and concurrency. MygramDB keeps its search index in memory. The published benchmark ran MySQL with a warm buffer pool and MygramDB with its query cache disabled."
+    },
+    {
+      "q": "Should I use a distributed search engine instead of MygramDB?",
+      "a": "MygramDB fits when the data lives in MySQL or MariaDB and fits in one node's RAM. A distributed search engine fits when the index must span multiple nodes, the data is too large for one node's RAM, or you need advanced analytics and aggregation."
+    },
+    {
+      "q": "Does MygramDB handle multibyte / non-ASCII text?",
+      "a": "Yes. Text goes through ICU-based NFKC normalization and is then tokenized by a language-agnostic n-gram tokenizer. Chinese, Japanese, Korean, and emoji are handled with no language-specific plugins, dictionaries, or morphological analyzers to configure."
+    }
+  ],
+  "ja": [
+    {
+      "q": "MySQL FULLTEXT が遅いのはなぜですか？",
+      "a": "MySQL FULLTEXT の応答時間は、クエリ、データ、ソート、バッファプールの状態、同時実行数によって変わります。MygramDB は検索インデックスをメモリ上に保持します。公開ベンチマークでは、MySQL のバッファプールが温まった状態で、MygramDB のクエリキャッシュを無効にして測定しています。"
+    },
+    {
+      "q": "分散検索エンジンの代わりに MygramDB を使うべきですか？",
+      "a": "データが MySQL または MariaDB にあり、1 ノードの RAM に収まるなら MygramDB が向いています。インデックスを複数ノードにまたがらせる必要がある場合、データが 1 ノードの RAM に収まらない場合、高度な分析や集計が必要な場合は分散検索エンジンが向いています。"
+    },
+    {
+      "q": "MygramDB は日本語に対応していますか？",
+      "a": "はい。テキストは ICU ベースの NFKC 正規化を通したあと、言語に依存しない N-gram トークナイザーで分割します。日本語・中国語・韓国語や絵文字も、言語別のプラグイン、辞書、形態素解析器の設定なしで扱えます。"
+    }
+  ]
+}

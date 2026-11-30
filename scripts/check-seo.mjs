@@ -73,8 +73,22 @@ for (const file of walk(srcDir).sort()) {
   }
 }
 
+// FAQ structured data may only repeat questions visible on that locale's FAQ page.
+const faqData = JSON.parse(fs.readFileSync(path.join(root, '.vitepress/faq-structured-data.json'), 'utf-8'))
+const FAQ_PAGES = { en: 'faq.md', ja: 'ja/faq.md' }
+for (const [locale, rel] of Object.entries(FAQ_PAGES)) {
+  const headings = new Set(
+    [...fs.readFileSync(path.join(srcDir, rel), 'utf-8').matchAll(/^#{2,4} (.+)$/gm)].map((m) => m[1].trim())
+  )
+  const entries = faqData[locale] ?? []
+  if (!entries.length) problems.push(`faq-structured-data.json: no ${locale} questions.`)
+  for (const { q } of entries) {
+    if (!headings.has(q)) problems.push(`faq-structured-data.json: ${locale} question "${q}" is not a heading on ${rel}.`)
+  }
+}
+
 if (problems.length) {
   console.error(`check-seo: ${problems.length} problem(s)\n${problems.map((p) => `  - ${p}`).join('\n')}`)
   process.exit(1)
 }
-console.log('check-seo: every page has a unique title and description within budget.')
+console.log('check-seo: every page has a unique title and description within budget; FAQ structured data matches the FAQ headings.')

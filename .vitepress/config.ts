@@ -1,7 +1,8 @@
-import { defineConfigWithTheme, type DefaultTheme } from 'vitepress'
+import { defineConfigWithTheme, type DefaultTheme, type HeadConfig } from 'vitepress'
 import { generateLlmsTxt, llmsDevPlugin, type LlmsLocale } from './llms'
 import mygramGrammar from './mygram.tmLanguage.mjs'
 import benchmark from '../src/data/benchmark'
+import faqStructuredData from './faq-structured-data.json'
 
 const siteUrl = 'https://mygramdb.libraz.net'
 const githubUrl = 'https://github.com/libraz/mygram-db'
@@ -41,52 +42,9 @@ const softwareApplicationJsonLd = (lang: Locale) => ({
     : 'MySQL FULLTEXT, full-text search, in-memory database, MySQL replication, N-gram search, CJK search'
 })
 
-const FAQ: Record<Locale, { q: string; a: string }[]> = {
-  en: [
-    {
-      q: 'Why is MySQL FULLTEXT so slow?',
-      a: 'MySQL FULLTEXT latency depends on the query, data, buffer pool, and concurrency. MygramDB keeps a separate N-gram search index in memory. The published benchmark used a warm MySQL buffer pool and disabled MygramDB’s query cache.'
-    },
-    {
-      q: 'How does MygramDB sync with MySQL?',
-      a: 'MygramDB uses GTID-based binlog replication to follow MySQL changes. Build the initial index with SYNC or enable auto_initial_snapshot. After that, binlog replication keeps the index updated without a separate ETL job.'
-    },
-    {
-      q: 'How much faster is MygramDB than MySQL FULLTEXT?',
-      a: `The current reproducible benchmark compares MygramDB and MySQL FULLTEXT on ${benchmark.run.datasetRows.toLocaleString()} Wikipedia articles with MygramDB's query cache disabled. It includes search, COUNT, CJK, result-consistency, and concurrent-throughput results.`
-    },
-    {
-      q: 'Does MygramDB support Japanese/Chinese/Korean text?',
-      a: 'MygramDB uses ICU-based Unicode normalization and character N-grams to search Japanese, Chinese, and Korean without a dictionary. N-gram sizes can be configured separately for CJK ideographs and other characters; enable verify_text: all when exact substring verification is required.'
-    },
-    {
-      q: 'What is the difference between MygramDB and a distributed search engine?',
-      a: 'MygramDB provides a single server binary with direct MySQL binlog synchronization. Each node holds its index in memory and operates independently; MygramDB does not distribute an index across nodes. Check the comparison page for scope and deployment requirements.'
-    }
-  ],
-  ja: [
-    {
-      q: 'MySQL FULLTEXT が遅いのはなぜですか？',
-      a: 'MySQL FULLTEXT の応答時間はクエリ、データ、バッファプール、同時実行数によって変わります。MygramDB は別の N-gram 検索インデックスをメモリに保持します。公開ベンチマークでは MySQL のバッファプールが温まった状態で、MygramDB のクエリキャッシュを無効にしています。'
-    },
-    {
-      q: 'MygramDB は MySQL とどう同期しますか？',
-      a: 'GTID ベースの binlog レプリケーションで MySQL の変更に追従します。初期インデックスは SYNC を実行するか auto_initial_snapshot を有効にして構築します。その後は別の ETL ジョブなしで binlog の変更を反映します。'
-    },
-    {
-      q: 'MygramDB は MySQL FULLTEXT よりどれくらい速いですか？',
-      a: `現行の再現可能なベンチマークは、MygramDB のクエリキャッシュを無効にした状態で、Wikipedia 記事 ${benchmark.run.datasetRows.toLocaleString()} 件に対して MySQL FULLTEXT と比較しています。検索・COUNT・日本語検索・結果整合性・並列スループットの結果を公開しています。`
-    },
-    {
-      q: 'MygramDB は日本語に対応していますか？',
-      a: 'ICU による Unicode 正規化と文字 N-gram を使い、辞書なしで日本語・中国語・韓国語を検索します。CJK 統合漢字とそれ以外の文字では N-gram の長さを個別に設定できます。部分文字列の一致を検証する場合は verify_text: all を有効にしてください。'
-    },
-    {
-      q: 'MygramDB と分散検索エンジンの違いは何ですか？',
-      a: 'MygramDB は単一のサーバーバイナリで提供され、MySQL の binlog と直接同期します。各ノードはインデックスをメモリに保持して独立に動作し、ノード間でインデックスを分散する機能はありません。機能の範囲と構成要件は比較ページを参照してください。'
-    }
-  ]
-}
+// FAQ structured data must repeat questions visible on /faq and /ja/faq;
+// scripts/check-seo.mjs fails the build when one has no matching heading.
+const FAQ: Record<Locale, { q: string; a: string }[]> = faqStructuredData
 
 const faqJsonLd = (lang: Locale) => ({
   '@context': 'https://schema.org',
@@ -302,8 +260,10 @@ export default defineConfigWithTheme<ThemeConfig>({
       ['link', { rel: 'alternate', hreflang: altLang, href: altUrl }],
       ['link', { rel: 'alternate', hreflang: 'x-default', href: `${siteUrl}${routeOf(pageData.relativePath.replace(/^ja\//, ''))}` }],
       ['script', { type: 'application/ld+json' }, JSON.stringify(softwareApplicationJsonLd(lang))],
-      ['script', { type: 'application/ld+json' }, JSON.stringify(faqJsonLd(lang))],
-    ]
+      ...(routeOf(pageData.relativePath.replace(/^ja\//, '')) === '/faq'
+        ? [['script', { type: 'application/ld+json' }, JSON.stringify(faqJsonLd(lang))]]
+        : []),
+    ] as HeadConfig[]
   },
 
   locales: {
