@@ -35,7 +35,7 @@ The [published benchmark](/benchmarks) ran with a warm MySQL buffer pool and dis
 
 ### Concurrent load
 
-The cache-off results for 1, 2, 4, 8 and 16 connections are maintained on the [benchmark page](/benchmarks), together with the test configuration. Throughput and latency under load depend on the host and workload.
+The cache-off results for {{ benchmark.run.concurrencyLevels.slice(0, -1).join(', ') }} and {{ benchmark.run.concurrencyLevels.at(-1) }} connections are maintained on the [benchmark page](/benchmarks), together with the test configuration. Throughput and latency under load depend on the host and workload.
 
 ## The Solution: MygramDB
 

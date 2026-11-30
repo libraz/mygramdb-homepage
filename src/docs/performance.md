@@ -260,7 +260,7 @@ These filenames resolve under `dump.dir`; paths outside it are refused. The cron
 - Cache-off measurements are maintained in the benchmark snapshot above
 - Optional normalized-substring verification with `verify_text`; tested benchmark queries returned the same counts as MySQL FULLTEXT, without a general semantic-equivalence guarantee
 - Search-index access does not depend on the MySQL buffer pool; MygramDB's own query-cache hits can still change latency
-- The published concurrent measurements cover 1, 2, 4, 8 and 16 connections; other workloads may behave differently
+- The published concurrent measurements cover {{ benchmark.run.concurrencyLevels.slice(0, -1).join(', ') }} and {{ benchmark.run.concurrencyLevels.at(-1) }} connections; other workloads may behave differently
 
 **MySQL FULLTEXT advantages:**
 
