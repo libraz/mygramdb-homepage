@@ -23,28 +23,26 @@ MygramDB reads GTID-based binlog events from MySQL and applies row changes to it
 **ROW format** records which rows changed and how. MygramDB updates its index from the post-change row data, so STATEMENT format is not sufficient.
 :::
 
-The source server must meet these requirements:
+The source server must meet these requirements. Run the check on the source; an unmet setting stops startup with the code in the Refusal column (see [Source and table validation](#source-and-table-validation)).
 
-| Setting | Required value | Why |
-| --- | --- | --- |
-| Database | MySQL 8.4, 9.7, or 26.x; MariaDB 10.11 or later (11.x and 12.x included) | Supported versions; the test matrix covers MariaDB 10.11, 11.4, 11.8, and 12.3 |
-| Binary logging | `log_bin=ON` | Without it there is no binlog to stream |
-| GTID | MySQL: `gtid_mode=ON`. MariaDB: native GTID, no setting needed | MygramDB tracks its position as a GTID |
-| Binary log format | `binlog_format=ROW` | Row events carry the changed data |
-| Row image | `binlog_row_image=FULL` | `UPDATE` and `DELETE` events must include every column MygramDB uses |
-| Row metadata | `binlog_row_metadata=FULL` | Each `TABLE_MAP` event then includes column names |
-| Checksum | `binlog_checksum=CRC32` | Every event is integrity-checked before it is applied |
-| Privileges | A replication user with the grants described below | See [Create Replication User](#create-replication-user) |
+| Setting | Required value | How to check | Refusal | Why |
+| --- | --- | --- | --- | --- |
+| Database | MySQL 8.4, 9.7, or 26.x; MariaDB 10.11 or later (11.x and 12.x included) | `SELECT VERSION();` | n/a | Supported versions; the test matrix covers MariaDB 10.11, 11.4, 11.8, and 12.3 |
+| Binary logging | `log_bin=ON` | `SHOW VARIABLES LIKE 'log_bin';` | `2008` | Without it there is no binlog to stream |
+| GTID | MySQL: `gtid_mode=ON`. MariaDB: native GTID, no setting needed | MySQL: `SHOW VARIABLES LIKE 'gtid_mode';` | `2006` (MySQL) | MygramDB tracks its position as a GTID |
+| Binary log format | `binlog_format=ROW` | `SHOW VARIABLES LIKE 'binlog_format';` | `2008` | Row events carry the changed data |
+| Row image | `binlog_row_image=FULL` | `SHOW VARIABLES LIKE 'binlog_row_image';` | `2008` | `UPDATE` and `DELETE` events must include every column MygramDB uses |
+| Row metadata | `binlog_row_metadata=FULL` | `SHOW VARIABLES LIKE 'binlog_row_metadata';` | `2008` | Each `TABLE_MAP` event then includes column names |
+| Checksum | `binlog_checksum=CRC32` | `SHOW VARIABLES LIKE 'binlog_checksum';` | `2008` | Every event is integrity-checked before it is applied |
+| Event compression | MySQL: `binlog_transaction_compression` OFF. MariaDB: `log_bin_compress` OFF | `SHOW VARIABLES LIKE '%compress%';` | `2008` | MygramDB does not decode compressed binlog events |
+| Partial JSON | MySQL: `binlog_row_value_options` without `PARTIAL_JSON` | `SHOW VARIABLES LIKE 'binlog_row_value_options';` | `2008` | Partial JSON updates (`PARTIAL_UPDATE_ROWS_EVENT`) are not decoded |
+| Storage engine log | MariaDB: `binlog_storage_engine` unset | `SHOW VARIABLES LIKE 'binlog_storage_engine';` | `2008` | The engine-integrated binary log has no per-event checksum |
+| Replica updates | Only when the source is itself a replica: `log_replica_updates=ON` (MySQL) or `log_slave_updates=ON` (MariaDB) | `SHOW VARIABLES LIKE 'log_%_updates';` | `2008` | Otherwise changes replicated into the source never reach its binlog |
+| Privileges | A replication user with the grants described below | `SHOW GRANTS FOR 'repl_user'@'%';` | n/a | See [Create Replication User](#create-replication-user) |
 
 ### Enable GTID Mode
 
-Check if GTID mode is enabled:
-
-```sql
-SHOW VARIABLES LIKE 'gtid_mode';
-```
-
-If GTID mode is OFF, enable it:
+If `gtid_mode` is not `ON`, enable it:
 
 ```sql
 -- Enable GTID mode
@@ -66,20 +64,22 @@ MariaDB is similar to MySQL but expresses GTIDs differently. MygramDB detects th
 
 ### Configure Binary Log
 
-Ensure binary logging is enabled with ROW format:
+If the checks in the [requirements table](#mysql-server-requirements) show other values, set ROW format:
 
 ```sql
--- Check binary log format
-SHOW VARIABLES LIKE 'binlog_format';
-SHOW VARIABLES LIKE 'binlog_row_image';
-SHOW VARIABLES LIKE 'binlog_row_metadata';
-
 -- Set to ROW format (add to my.cnf and restart)
 SET GLOBAL binlog_format = ROW;
 SET GLOBAL binlog_row_image = FULL;
 ```
 
-`binlog_row_metadata` is dynamic, so changing it needs no restart. Use `SET PERSIST` on MySQL and `SET GLOBAL` on MariaDB. Also add `binlog_row_metadata = FULL` to `[mysqld]` in the server configuration file, next to `binlog_format` and `binlog_row_image`; on MariaDB this is what keeps the setting after a restart.
+```ini
+[mysqld]
+binlog_format = ROW
+binlog_row_image = FULL
+binlog_row_metadata = FULL
+```
+
+`binlog_row_metadata` is dynamic, so changing it needs no restart. Use `SET PERSIST` on MySQL and `SET GLOBAL` on MariaDB. Keep it in `[mysqld]` too; on MariaDB this is what keeps the setting after a restart.
 
 ::: code-group
 
@@ -103,16 +103,7 @@ and decodes as part of an ordinary row event.
 
 ### Source and table validation
 
-With replication enabled, startup checks the source and each configured table before it restores a dump or opens the listeners. The reader repeats the source checks on every reconnect, and a table is checked again after DDL that affects it. A failure stops with the listed code.
-
-| Requirement | Refusal |
-| --- | --- |
-| `log_bin=ON` | `2008` |
-| MySQL `gtid_mode=ON` | `2006` |
-| `binlog_format=ROW`, `binlog_row_image=FULL`, and `binlog_row_metadata=FULL` | `2008` |
-| `binlog_checksum=CRC32`, no binlog transaction/event compression, and no MySQL `PARTIAL_JSON` row values | `2008` |
-| A source that is itself a replica has `log_replica_updates=ON` on MySQL or `log_slave_updates=ON` on MariaDB | `2008` |
-| MariaDB has `binlog_storage_engine` unset | `2008` |
+With replication enabled, startup checks the source and each configured table before it restores a dump or opens the listeners. The reader repeats the source checks on every reconnect, and a table is checked again after DDL that affects it. A failure stops with the code given in the [requirements table](#mysql-server-requirements) for a server setting, or in the lists below for a table.
 
 When checking a MySQL source for replica status, MygramDB runs `SHOW REPLICA STATUS`; the replication account therefore needs `REPLICATION CLIENT`. MariaDB's check uses `gtid_slave_pos` and does not need that extra query privilege.
 
@@ -138,9 +129,14 @@ Snapshot loading, `SYNC`, and binlog ingestion enforce the same document limits 
 
 ### Session statement time limit {#session-statement-limit}
 
-A statement time limit on the source can cut off the snapshot `SELECT`. Every source connection therefore runs `SET SESSION max_execution_time = 0` on MySQL or `SET SESSION max_statement_time = 0` on MariaDB, which affects only that session. If the source refuses the statement, the connection stays open and MygramDB logs `session_statement_limit_not_lifted` with the native error number.
+A statement time limit on the source can cut off the snapshot `SELECT`. Every source connection therefore lifts the limit for its own session only, using the statement below. If the source refuses the statement, the connection stays open and MygramDB logs `session_statement_limit_not_lifted` with the native error number.
 
-A limit that is still enforced (MySQL `3024`, MariaDB `1969`) is reported as `2001`, with a hint to exempt the account from the source or proxy limit. Automatic loading gives up on the table after this error. Exempt the account, then run `SYNC <table>`.
+| | MySQL | MariaDB |
+| --- | --- | --- |
+| Statement run on each connection | `SET SESSION max_execution_time = 0` | `SET SESSION max_statement_time = 0` |
+| Native error when the limit is still enforced | `3024` | `1969` |
+
+An enforced limit is reported as `2001`, with a hint to exempt the account from the source or proxy limit. Automatic loading gives up on the table after this error. Exempt the account, then run `SYNC <table>`.
 
 ### Create Replication User
 
@@ -247,30 +243,35 @@ Manual sync avoids unexpected MySQL load at startup. You choose when the read ha
 
 Every table has an effective identity of `<database>.<table>`. If all configured tables are in one database, bare names such as `articles` remain accepted. When the configuration spans two or more databases, use qualified names in `SYNC`, `SEARCH`, and all client APIs.
 
-Each table takes its own consistent snapshot with `START TRANSACTION WITH CONSISTENT SNAPSHOT`. On MySQL the snapshot starts from the conservative GTID lower bound read just before the transaction opens, so a short interval of changes may be replayed idempotently. On MariaDB it starts from the exact binlog position of the snapshot, converted to a GTID with `BINLOG_GTID_POS`.
+Each table takes its own consistent snapshot with `START TRANSACTION WITH CONSISTENT SNAPSHOT`, and streaming starts from the position given for `snapshot` in [Replication Start Options](#replication-start-options).
 
 A table counts as initialized once its snapshot, replay, and catch-up are complete. While several tables load, they can briefly represent different source positions. With replication enabled, an active `SYNC` makes reads of every configured table return `6029`, because it uses the shared reader.
 
 ## Replication Start Options
 
-Configure `replication.start_from` in your config file:
+Configure `replication.start_from` in your config file. The position each mode starts from depends on the source:
+
+| `start_from` | MySQL | MariaDB |
+| --- | --- | --- |
+| `snapshot` | The conservative GTID lower bound captured before the initial snapshot transaction opens; a short interval of changes may be replayed idempotently | The exact binlog position of the snapshot, converted to a GTID with `BINLOG_GTID_POS` |
+| `latest` | The current position from `SHOW BINARY LOG STATUS` | The current position from `SELECT @@GLOBAL.gtid_binlog_pos` |
+| `gtid=<position>` | A GTID set: `UUID[:tag]:txn[-txn]` intervals, comma-separated by source UUID; transaction numbers must be below `2^63−1` | Comma-separated `domain-server-seq` entries under MariaDB's own grammar |
 
 ### snapshot (Recommended)
 
-On MySQL, starts from the conservative GTID lower bound captured before the initial snapshot transaction. On MariaDB, starts from the exact binlog position captured by the snapshot and converted to a GTID:
+Starts from the position captured with the initial snapshot (see the table above):
 
 ```yaml
 replication:
   start_from: "snapshot"
 ```
 
-The diagram below illustrates the MySQL handoff across the transaction boundary: MygramDB captures a conservative GTID position before opening the consistent snapshot transaction, reads tables inside that frozen view while new writes keep accumulating in the binlog, and then streams from that lower bound after the snapshot completes. A commit in the interval between capture and transaction start may be replayed. MariaDB instead resumes from the snapshot's own binlog position.
+The diagram below illustrates the MySQL handoff across the transaction boundary: MygramDB captures a conservative GTID position before opening the consistent snapshot transaction, reads tables inside that frozen view while new writes keep accumulating in the binlog, and then streams from that lower bound after the snapshot completes. A commit in the interval between capture and transaction start may be replayed. MariaDB resumes from the snapshot's own binlog position instead.
 
 <DocDiagram name="gtid-snapshot-handoff" alt="A MySQL timeline showing that MygramDB captures a conservative GTID lower bound before opening the consistent snapshot transaction, reads table data inside that frozen view while new writes accumulate in the binlog, and then starts streaming from the lower bound so commits are not missed even if one is replayed." />
 
 **How it works:**
 - Uses `START TRANSACTION WITH CONSISTENT SNAPSHOT` for data consistency
-- MySQL captures a conservative GTID lower bound before opening the snapshot transaction; MariaDB records the snapshot's exact binlog position
 
 **When to use:**
 - Initial setup (recommended for most cases)
@@ -287,7 +288,6 @@ replication:
 ```
 
 **How it works:**
-- MySQL uses `SHOW BINARY LOG STATUS`; MariaDB uses `SELECT @@GLOBAL.gtid_binlog_pos`
 - Only captures changes after MygramDB starts
 
 **When to use:**
@@ -296,7 +296,7 @@ replication:
 
 ### `gtid=<position>` {#start-from-gtid}
 
-Starts from a validated GTID set or list. MySQL accepts `UUID[:tag]:txn[-txn]` intervals, comma-separated by source UUID; transaction numbers must be below `2^63−1`. MariaDB accepts comma-separated `domain-server-seq` entries under its own grammar.
+Starts from a validated GTID set or list; the accepted grammar for each source is in the table above.
 
 ::: info What is a tagged GTID?
 MySQL 8.4 and later can label a group of transactions with a tag, written `UUID:tag:txn` (for example `3E11FA47-71CA-11E1-9E33-C80AA9429562:batch:1-50`). Tagged and untagged GTIDs from the same source count separately. MygramDB replicates tagged transactions and records them in its replication position like any other GTID.
@@ -327,6 +327,8 @@ MygramDB automatically handles:
 - **DELETE** (DELETE_ROWS events)
   - Removes document from index and store
 
+<DocDiagram name="live-replication-sequence" alt="MySQL pushes row events into a bounded event queue; a worker dequeues each event, updates the index and document store, and invalidates the affected cache entries." />
+
 ### DDL Operations
 
 ::: warning Consider a resync after a schema change
@@ -335,63 +337,24 @@ If you change a column referenced by `text_source`, `primary_key`, `filters`, or
 
 MygramDB handles these DDL operations:
 
-#### TRUNCATE TABLE
+| Statement | What MygramDB does | Recovery |
+| --- | --- | --- |
+| `TRUNCATE TABLE` | Clears the table's documents and all posting lists, and resets the document ID counter | None needed |
+| `DROP TABLE` (a configured table anywhere in a multi-table list) | Stops replication before advancing the GTID and leaves the current index and document store in place; the configured table is not cleared automatically | Restore a compatible schema or update the configuration, then run `SYNC` |
+| `ALTER TABLE` unrelated to configured columns, such as `ADD COLUMN new_col VARCHAR(100)` | Continues after a warning | None needed |
+| `ALTER TABLE` with an incompatible change to a configured primary key, text source, or filter column, such as `MODIFY COLUMN content TEXT` | Stops replication before advancing the GTID | Fix the schema or configuration, then run `SYNC`; a restart alone does not resume replication |
+| `CREATE INDEX`, `DROP INDEX` | Revalidates the monitored table, as after `ALTER TABLE`. Dropping the qualifying single-column unique index for a configured `primary_key` makes the schema incompatible and stops replication before the GTID advances | Restore a qualifying `PRIMARY KEY` or `UNIQUE NOT NULL` constraint, then run `SYNC` |
+| Rename: `RENAME TABLE`, `ALTER TABLE ... RENAME TO`, `ALTER TABLE ... AS`, or a rename onto a configured table name | Recognized in both directions; the reader matches both the old and new qualified names before advancing the GTID. A rename that changes a configured table identity stops replication | Put the schema in its intended state, update the configuration, then run `SYNC` |
+| Partition `DROP`, `TRUNCATE`, `EXCHANGE`, or `CONVERT`; tablespace `DISCARD` or `IMPORT`; `CREATE OR REPLACE TABLE` | Stops replication with `2017` when it removes, replaces, or moves rows of a configured table without row events | Address the change, then run `SYNC` |
+| `DROP DATABASE` of a configured database | Stops with `2012`, regardless of identifier case | n/a |
 
-Automatically clears index and document store for the target table:
-
-```sql
-TRUNCATE TABLE articles;
-```
-
-MygramDB will:
-- Clear all documents from the table
-- Clear all posting lists
-- Reset document ID counter
-
-#### DROP TABLE
-
-```sql
-DROP TABLE articles;
-```
-
-MygramDB detects a configured table anywhere in a multi-table `DROP TABLE` list. It stops replication before advancing the GTID and leaves the current index and document store in place; the configured table is not cleared automatically. Restore a compatible schema or update the configuration, then run `SYNC` to rebuild the table.
-
-#### ALTER TABLE
-
-Changes unrelated to configured columns can continue after a warning. An incompatible change to a configured primary key, text source, or filter column stops replication before advancing the GTID:
-
-```sql
-ALTER TABLE articles ADD COLUMN new_col VARCHAR(100);
-ALTER TABLE articles MODIFY COLUMN content TEXT;
-```
-
-**Recovery:** Fix the schema or configuration, then run `SYNC` to rebuild the table. Do not assume that a restart alone resumes replication after an incompatible DDL change.
-
-#### CREATE INDEX and DROP INDEX
-
-MygramDB revalidates a monitored table after `CREATE INDEX` and `DROP INDEX`, as it does after `ALTER TABLE`. Dropping the qualifying single-column unique index for a configured `primary_key` makes the table schema incompatible and stops replication before the GTID advances. Restore a qualifying `PRIMARY KEY` or `UNIQUE NOT NULL` constraint, then run `SYNC` to rebuild the table.
-
-#### RENAME TABLE and `ALTER TABLE ... RENAME TO`
-
-MygramDB recognizes renames in both directions, including `ALTER TABLE ... RENAME TO`, `ALTER TABLE ... AS`, and a rename onto a configured table name:
+Renames in either direction are recognized:
 
 ```sql
 ALTER TABLE articles_archive RENAME TO articles;
 ALTER TABLE articles RENAME TO articles_archive;
 RENAME TABLE articles_archive TO articles;
 ```
-
-The reader matches both the old and new qualified names before advancing the
-GTID. A rename that changes a configured table identity stops replication;
-update the configuration and run `SYNC` after the schema is in its intended
-state.
-
-Partition `DROP`, `TRUNCATE`, `EXCHANGE`, or `CONVERT`, tablespace `DISCARD` or
-`IMPORT`, and `CREATE OR REPLACE TABLE` stop replication with `2017` when they
-remove, replace, or move rows of a configured table without row events. Run
-`SYNC` after addressing the change. `DROP DATABASE` of a configured database
-stops with `2012`, regardless of identifier case. Ordinary `TRUNCATE TABLE`
-continues to clear the table's index and document store as described above.
 
 ## Supported Column Types
 
@@ -446,13 +409,13 @@ flag (`LOG_EVENT_IGNORABLE_F`). Without that flag, replication stops with
 ### GTID Consistency
 
 - Snapshot and binlog replication are coordinated via a consistent snapshot transaction
-- MySQL uses a conservative GTID lower bound, so commits in the short pre-transaction interval may be replayed idempotently; MariaDB records the snapshot's exact binlog position
+- The start position differs between MySQL and MariaDB, and commits in the short pre-transaction interval may be replayed idempotently; see [Replication Start Options](#replication-start-options)
 
 ### GTID Position and Recovery {#gtid-position}
 
-- `start_from: snapshot` uses the MySQL lower bound or MariaDB snapshot position; `latest` and an explicit `gtid=...` use the configured starting position
+- `start_from` sets the starting position as described in [Replication Start Options](#replication-start-options)
 - `DUMP SAVE` records its GTID in the dump; `DUMP LOAD` or startup restore sets that GTID as the reader's next position. A manual `DUMP LOAD` leaves a reader that was already stopped in the stopped state.
-- An initial `SYNC` captures a MySQL lower bound or the exact MariaDB snapshot position; its normal handoff restarts the shared reader from the drained pre-SYNC GTID, while the `2017` recovery path uses the snapshot marker to pass the undecodable interval
+- An initial `SYNC` captures the same position as `start_from: snapshot`; its normal handoff restarts the shared reader from the drained pre-SYNC GTID, while the `2017` recovery path uses the snapshot marker to pass the undecodable interval
 
 ### Automatic Validation
 
@@ -526,31 +489,11 @@ OK AUTHENTICATED
 
 ### "GTID mode is not enabled on MySQL server"
 
-**Solution**: Enable GTID mode on MySQL server:
-
-```sql
-SET GLOBAL enforce_gtid_consistency = ON;
-SET GLOBAL gtid_mode = OFF_PERMISSIVE;
-SET GLOBAL gtid_mode = ON_PERMISSIVE;
-SET GLOBAL gtid_mode = ON;
-```
-
-Then restart MygramDB.
+**Solution**: Enable GTID mode as described in [Enable GTID Mode](#enable-gtid-mode), then restart MygramDB.
 
 ### "Binary log format is not ROW"
 
-**Solution**: Set binary log format to ROW:
-
-```sql
-SET GLOBAL binlog_format = ROW;
-```
-
-Or add to `my.cnf` and restart MySQL:
-
-```ini
-[mysqld]
-binlog_format = ROW
-```
+**Solution**: Set the binary log format to ROW, and keep it in `my.cnf`, as described in [Configure Binary Log](#configure-binary-log).
 
 ### MygramDB exits during startup {#startup-exit}
 
@@ -593,13 +536,7 @@ Use `replication_seconds_since_last_applied` together with MySQL write activity 
 
 ### "Lost connection to MySQL server during query"
 
-Connection loss and retryable source-query errors trigger replay from the last
-applied GTID. This includes deadlocks (`1213`), interrupted queries (`1317`),
-and connection loss while reading schema metadata. A transient metadata-query
-failure does not mark the schema incompatible. If processing fails three times
-at the same GTID, replication stops; inspect the reported error and correct its
-cause before recovery. The backoff fields below are accepted for forward
-compatibility but are not enforced today:
+Connection loss and retryable source-query errors trigger replay from the last applied GTID (see [Automatic Reconnection](#automatic-reconnection)). If processing fails three times at the same GTID, replication stops; inspect the reported error and correct its cause before recovery. The backoff fields below are accepted for forward compatibility but are not enforced today:
 
 ```yaml
 replication:
@@ -679,4 +616,4 @@ replication:
 
 - [SYNC Command Guide](/docs/sync-command) - Manual snapshot synchronization
 - [Configuration Guide](/docs/configuration) - Full configuration reference
-- [Protocol Reference](/docs/protocol) - REPLICATION commands
+- [Administrative Commands](/docs/admin-commands#replication-status) - REPLICATION commands

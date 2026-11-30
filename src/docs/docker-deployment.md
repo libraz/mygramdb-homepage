@@ -84,27 +84,27 @@ In production, managing an explicit `config.yaml` makes changes easier to review
 
 #### MySQL Configuration
 
-```bash
-MYSQL_HOST=mysql                    # MySQL host
-MYSQL_PORT=3306                     # MySQL port inside the Compose network
-MYSQL_HOST_PORT=3306                # Host-published MySQL port
-MYSQL_USER=repl_user                # MySQL user
-MYSQL_PASSWORD=your_password        # Required MySQL password
-MYSQL_DATABASE=mydb                 # Database name
-MYSQL_USE_GTID=true                 # Use GTID-based replication
-```
+| Variable | Example | Meaning |
+| --- | --- | --- |
+| `MYSQL_HOST` | `mysql` | MySQL host |
+| `MYSQL_PORT` | `3306` | MySQL port inside the Compose network |
+| `MYSQL_HOST_PORT` | `3306` | Host-published MySQL port |
+| `MYSQL_USER` | `repl_user` | MySQL user |
+| `MYSQL_PASSWORD` | `your_password` | Required MySQL password |
+| `MYSQL_DATABASE` | `mydb` | Database name |
+| `MYSQL_USE_GTID` | `true` | Use GTID-based replication |
 
 `MYSQL_PORT` is the port MygramDB uses to connect to MySQL from inside the Compose network. `MYSQL_HOST_PORT` controls only the host-side published port; it does not change the port used between Compose services.
 
 #### Table Configuration
 
-```bash
-TABLE_NAME=articles                 # Table to index
-TABLE_PRIMARY_KEY=id                # Primary key column
-TABLE_TEXT_COLUMN=content           # Text column to index
-TABLE_NGRAM_SIZE=2                  # N-gram size for kana, ASCII, and other non-ideograph scripts
-TABLE_KANJI_NGRAM_SIZE=0            # N-gram size for CJK ideographs (0 = use TABLE_NGRAM_SIZE)
-```
+| Variable | Example | Meaning |
+| --- | --- | --- |
+| `TABLE_NAME` | `articles` | Table to index |
+| `TABLE_PRIMARY_KEY` | `id` | Primary key column |
+| `TABLE_TEXT_COLUMN` | `content` | Text column to index |
+| `TABLE_NGRAM_SIZE` | `2` | N-gram size for kana, ASCII, and other non-ideograph scripts |
+| `TABLE_KANJI_NGRAM_SIZE` | `0` | N-gram size for CJK ideographs (0 = use `TABLE_NGRAM_SIZE`) |
 
 #### Replication Configuration
 
@@ -112,58 +112,54 @@ TABLE_KANJI_NGRAM_SIZE=0            # N-gram size for CJK ideographs (0 = use TA
 **server_id** identifies a MySQL replication connection. Give each MygramDB instance and MySQL replica attached to the same MySQL a value that does not collide.
 :::
 
-```bash
-REPLICATION_ENABLE=true             # Enable replication
-REPLICATION_SERVER_ID=12345         # Unique non-zero ID from 1 to 4294967295
-REPLICATION_START_FROM=snapshot     # snapshot, latest, MySQL GTID set, or MariaDB GTID list
-REPLICATION_AUTO_INITIAL_SNAPSHOT=true # Build the initial snapshot automatically
-```
-
-The Compose file and `.env.example` default `REPLICATION_AUTO_INITIAL_SNAPSHOT` to `true`. The image entrypoint defaults it to `false`, so a `docker run` without that variable loads nothing until you run `SYNC <table>`.
+| Variable | Example | Meaning |
+| --- | --- | --- |
+| `REPLICATION_ENABLE` | `true` | Enable replication |
+| `REPLICATION_SERVER_ID` | `12345` | Unique non-zero ID from 1 to 4294967295 |
+| `REPLICATION_START_FROM` | `snapshot` | `snapshot`, `latest`, MySQL GTID set, or MariaDB GTID list |
+| `REPLICATION_AUTO_INITIAL_SNAPSHOT` | `true` | Build the initial snapshot automatically (the image entrypoint default differs; see [Compose and image defaults](#compose-and-image-defaults)) |
 
 #### Memory Management
 
-```bash
-MEMORY_HARD_LIMIT_MB=8192           # Reserved; does not cap process memory
-MEMORY_SOFT_TARGET_MB=4096          # Reserved; not enforced
-MEMORY_NORMALIZE_NFKC=true          # NFKC normalization
-MEMORY_NORMALIZE_WIDTH=narrow       # Width normalization
-MEMORY_VERIFY_TEXT=off              # off, ascii, or all
-```
+| Variable | Example | Meaning |
+| --- | --- | --- |
+| `MEMORY_HARD_LIMIT_MB` | `8192` | Reserved; does not cap process memory |
+| `MEMORY_SOFT_TARGET_MB` | `4096` | Reserved; not enforced |
+| `MEMORY_NORMALIZE_NFKC` | `true` | NFKC normalization |
+| `MEMORY_NORMALIZE_WIDTH` | `narrow` | Width normalization |
+| `MEMORY_VERIFY_TEXT` | `off` | `off`, `ascii`, or `all` |
 
 ::: warning Set a Docker memory limit
-MygramDB's own memory settings do not forcibly cap process usage. When running in containers, set `mem_limit` in Compose or the equivalent limit on your orchestration platform.
+MygramDB's own memory settings do not forcibly cap process usage. When running in containers, set `mem_limit` in Compose or the equivalent limit on your orchestration platform; see [Resource Limits](#resource-limits).
 :::
 
 #### Dumps, Ranking, and Cache
 
-```bash
-DUMP_DIR=/var/lib/mygramdb/dumps
-DUMP_INTERVAL_SEC=600
-DUMP_RETAIN=3
-BM25_ENABLE=false
-BM25_K1=1.2
-BM25_B=0.75
-CACHE_ENABLED=true
-CACHE_MAX_MEMORY_MB=32
-CACHE_MIN_QUERY_COST_MS=10.0
-CACHE_TTL_SECONDS=3600
-```
-
-`DUMP_INTERVAL_SEC=600` is the Compose and `.env.example` value. The image entrypoint defaults to `0`, which disables automatic dumps.
+| Variable | Example | Meaning |
+| --- | --- | --- |
+| `DUMP_DIR` | `/var/lib/mygramdb/dumps` | Dump directory |
+| `DUMP_INTERVAL_SEC` | `600` | Automatic dump interval in seconds (the image entrypoint default differs; see [Compose and image defaults](#compose-and-image-defaults)) |
+| `DUMP_RETAIN` | `3` | Number of dumps to keep |
+| `BM25_ENABLE` | `false` | Enable BM25 ranking |
+| `BM25_K1` | `1.2` | BM25 `k1` |
+| `BM25_B` | `0.75` | BM25 `b` |
+| `CACHE_ENABLED` | `true` | Enable the query cache |
+| `CACHE_MAX_MEMORY_MB` | `32` | Cache memory limit in MB |
+| `CACHE_MIN_QUERY_COST_MS` | `10.0` | Minimum query cost in milliseconds for a result to be cached |
+| `CACHE_TTL_SECONDS` | `3600` | Cache entry lifetime in seconds |
 
 Use `DUMP_*`, not the removed `SNAPSHOT_*` variables.
 
 #### MySQL TLS
 
-```bash
-MYSQL_DATETIME_TIMEZONE=+00:00
-MYSQL_SSL_ENABLE=false
-MYSQL_SSL_CA=
-MYSQL_SSL_CERT=
-MYSQL_SSL_KEY=
-MYSQL_SSL_VERIFY_SERVER_CERT=true
-```
+| Variable | Example | Meaning |
+| --- | --- | --- |
+| `MYSQL_DATETIME_TIMEZONE` | `+00:00` | Timezone applied to `DATETIME` values |
+| `MYSQL_SSL_ENABLE` | `false` | Use TLS for the MySQL connection |
+| `MYSQL_SSL_CA` | empty | CA certificate path |
+| `MYSQL_SSL_CERT` | empty | Client certificate path |
+| `MYSQL_SSL_KEY` | empty | Client key path |
+| `MYSQL_SSL_VERIFY_SERVER_CERT` | `true` | Verify the server certificate |
 
 #### API Server
 
@@ -171,21 +167,20 @@ MYSQL_SSL_VERIFY_SERVER_CERT=true
 The Compose file publishes TCP and HTTP ports on `127.0.0.1` on the host. Inside the Docker network, it uses `API_CONTAINER_BIND` and `API_HTTP_CONTAINER_BIND` (both default to `0.0.0.0`) because a container must listen on its own interface. Do not replace the host-side loopback mappings with public mappings unless a reverse proxy or firewall is part of the design.
 :::
 
-```bash
-API_BIND=127.0.0.1                  # Directly launched server bind address
-API_PORT=11016                      # API port
-API_HTTP_ENABLE=true
-API_HTTP_BIND=127.0.0.1
-API_HTTP_PORT=8080
-API_ADMIN_TOKEN=CHANGE_ME_GENERATE_RANDOM_SECRET
-# Compose-only container listeners; host ports stay bound to 127.0.0.1
-API_CONTAINER_BIND=0.0.0.0
-API_HTTP_CONTAINER_BIND=0.0.0.0
-API_RATE_LIMIT_ENABLE=false
-API_RATE_LIMIT_CAPACITY=100
-API_RATE_LIMIT_REFILL_RATE=10
-API_RATE_LIMIT_MAX_CLIENTS=10000
-```
+| Variable | Example | Meaning |
+| --- | --- | --- |
+| `API_BIND` | `127.0.0.1` | Directly launched server bind address |
+| `API_PORT` | `11016` | API port |
+| `API_HTTP_ENABLE` | `true` | Enable the HTTP API |
+| `API_HTTP_BIND` | `127.0.0.1` | HTTP bind address for a directly launched server |
+| `API_HTTP_PORT` | `8080` | HTTP API port |
+| `API_ADMIN_TOKEN` | `CHANGE_ME_GENERATE_RANDOM_SECRET` | Admin token (required by Compose; see below) |
+| `API_CONTAINER_BIND` | `0.0.0.0` | Compose-only container listener; host ports stay bound to `127.0.0.1` |
+| `API_HTTP_CONTAINER_BIND` | `0.0.0.0` | Compose-only container HTTP listener; host ports stay bound to `127.0.0.1` |
+| `API_RATE_LIMIT_ENABLE` | `false` | Enable rate limiting |
+| `API_RATE_LIMIT_CAPACITY` | `100` | Rate-limit bucket capacity |
+| `API_RATE_LIMIT_REFILL_RATE` | `10` | Rate-limit refill rate |
+| `API_RATE_LIMIT_MAX_CLIENTS` | `10000` | Maximum number of tracked clients |
 
 `API_ADMIN_TOKEN` is required by Compose because the container listeners are non-loopback. Generate it with `openssl rand -hex 32`. Administrative TCP commands require `AUTH <token>` on the connection. HTTP `GET /config`, `GET /replication/status`, and `POST /optimize` require `Authorization: Bearer <token>`.
 
@@ -203,10 +198,19 @@ NETWORK_ALLOW_CIDRS=127.0.0.1/32,172.16.0.0/12
 
 #### Logging
 
-```bash
-LOG_LEVEL=info                      # Log level: debug, info, warn, error
-LOG_FORMAT=json                     # Log format: json or text
-```
+| Variable | Example | Meaning |
+| --- | --- | --- |
+| `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
+| `LOG_FORMAT` | `json` | Log format: `json` or `text` |
+
+#### Compose and image defaults
+
+Two variables have a different default in the image entrypoint than in the Compose file and `.env.example`:
+
+| Variable | Compose and `.env.example` | Image entrypoint |
+| --- | --- | --- |
+| `REPLICATION_AUTO_INITIAL_SNAPSHOT` | `true` | `false`; a `docker run` without this variable loads nothing until you run `SYNC <table>` |
+| `DUMP_INTERVAL_SEC` | `600` | `0`, which disables automatic dumps |
 
 ### Custom Configuration File
 
@@ -491,6 +495,8 @@ docker stats
 ### Multiple MygramDB Instances
 
 For read capacity or availability, deploy full replicas on separate hosts, each with a unique `REPLICATION_SERVER_ID` and the same MySQL source. Send traffic only to ready instances. Each replica holds the full index, so this does not reduce per-node memory.
+
+<DocDiagram name="ha-topology" alt="One MySQL primary replicates its binlog to three independent MygramDB nodes with distinct server_ids; a load balancer gated on /health/ready distributes application search traffic across them." />
 
 If several supplied Compose stacks run on one host, give each stack distinct host mappings for MySQL, TCP, and HTTP, plus a distinct `REPLICATION_SERVER_ID` and appropriate credentials. The `-p` project name only separates container and volume names; it does not change published ports. Set `API_PORT` and `API_HTTP_PORT` for the application. Set `MYSQL_HOST_PORT` to change the host-side MySQL mapping while leaving `MYSQL_PORT` at the MySQL container port, normally 3306. For different indexed tables, route queries to the appropriate instance in the application.
 

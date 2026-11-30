@@ -84,27 +84,27 @@ docker compose down -v
 
 #### MySQL 設定
 
-```bash
-MYSQL_HOST=mysql                    # MySQL ホスト
-MYSQL_PORT=3306                     # Compose ネットワーク内の MySQL ポート
-MYSQL_HOST_PORT=3306                # ホスト側に公開する MySQL ポート
-MYSQL_USER=repl_user                # MySQL ユーザー
-MYSQL_PASSWORD=your_password        # 必須の MySQL パスワード
-MYSQL_DATABASE=mydb                 # データベース名
-MYSQL_USE_GTID=true                 # GTID ベースのレプリケーションを使用
-```
+| 変数 | 例 | 意味 |
+| --- | --- | --- |
+| `MYSQL_HOST` | `mysql` | MySQL ホスト |
+| `MYSQL_PORT` | `3306` | Compose ネットワーク内の MySQL ポート |
+| `MYSQL_HOST_PORT` | `3306` | ホスト側に公開する MySQL ポート |
+| `MYSQL_USER` | `repl_user` | MySQL ユーザー |
+| `MYSQL_PASSWORD` | `your_password` | 必須の MySQL パスワード |
+| `MYSQL_DATABASE` | `mydb` | データベース名 |
+| `MYSQL_USE_GTID` | `true` | GTID ベースのレプリケーションを使用 |
 
 `MYSQL_PORT` は Compose ネットワーク内から MygramDB が MySQL へ接続するポートです。`MYSQL_HOST_PORT` はホスト側に公開するポートだけを変更し、Compose サービス間の接続先には影響しません。
 
 #### テーブル設定
 
-```bash
-TABLE_NAME=articles                 # インデックス対象のテーブル
-TABLE_PRIMARY_KEY=id                # 主キーカラム
-TABLE_TEXT_COLUMN=content           # インデックス対象のテキストカラム
-TABLE_NGRAM_SIZE=2                  # かな、ASCII など漢字以外の N-gram サイズ
-TABLE_KANJI_NGRAM_SIZE=0            # CJK の漢字用の N-gram サイズ（0 なら TABLE_NGRAM_SIZE を使う）
-```
+| 変数 | 例 | 意味 |
+| --- | --- | --- |
+| `TABLE_NAME` | `articles` | インデックス対象のテーブル |
+| `TABLE_PRIMARY_KEY` | `id` | 主キーカラム |
+| `TABLE_TEXT_COLUMN` | `content` | インデックス対象のテキストカラム |
+| `TABLE_NGRAM_SIZE` | `2` | かな、ASCII など漢字以外の N-gram サイズ |
+| `TABLE_KANJI_NGRAM_SIZE` | `0` | CJK の漢字用の N-gram サイズ（0 なら `TABLE_NGRAM_SIZE` を使う） |
 
 #### レプリケーション設定
 
@@ -112,58 +112,54 @@ TABLE_KANJI_NGRAM_SIZE=0            # CJK の漢字用の N-gram サイズ（0 �
 **server_id** は MySQL レプリケーション接続を識別する番号です。同じ MySQL へ接続する MygramDB や MySQL レプリカ間で重複しない値を設定してください。
 :::
 
-```bash
-REPLICATION_ENABLE=true             # レプリケーションを有効化
-REPLICATION_SERVER_ID=12345         # 1〜4294967295の0以外の値
-REPLICATION_START_FROM=snapshot     # snapshot、latest、MySQL GTIDセット、MariaDB GTIDリスト
-REPLICATION_AUTO_INITIAL_SNAPSHOT=true # 初期スナップショットを自動作成
-```
-
-`REPLICATION_AUTO_INITIAL_SNAPSHOT` は、Compose と `.env.example` ではデフォルトが `true` です。イメージの entrypoint ではデフォルトが `false` のため、この変数を指定せずに `docker run` した場合は、`SYNC <table>` を実行するまで何も読み込まれません。
+| 変数 | 例 | 意味 |
+| --- | --- | --- |
+| `REPLICATION_ENABLE` | `true` | レプリケーションを有効化 |
+| `REPLICATION_SERVER_ID` | `12345` | 1〜4294967295 の 0 以外の値 |
+| `REPLICATION_START_FROM` | `snapshot` | `snapshot`、`latest`、MySQL GTID セット、MariaDB GTID リスト |
+| `REPLICATION_AUTO_INITIAL_SNAPSHOT` | `true` | 初期スナップショットを自動作成（イメージの entrypoint ではデフォルトが異なります。[Compose とイメージのデフォルト](#compose-%E3%81%A8%E3%82%A4%E3%83%A1%E3%83%BC%E3%82%B7%E3%82%99%E3%81%AE%E3%83%86%E3%82%99%E3%83%95%E3%82%A9%E3%83%AB%E3%83%88)を参照） |
 
 #### メモリ管理
 
-```bash
-MEMORY_HARD_LIMIT_MB=8192           # 予約済み。プロセスメモリは制限しない
-MEMORY_SOFT_TARGET_MB=4096          # 予約済み。強制されない
-MEMORY_NORMALIZE_NFKC=true          # NFKC正規化
-MEMORY_NORMALIZE_WIDTH=narrow       # 幅の正規化
-MEMORY_VERIFY_TEXT=off              # off、ascii、all
-```
+| 変数 | 例 | 意味 |
+| --- | --- | --- |
+| `MEMORY_HARD_LIMIT_MB` | `8192` | 予約済み。プロセスメモリは制限しない |
+| `MEMORY_SOFT_TARGET_MB` | `4096` | 予約済み。強制されない |
+| `MEMORY_NORMALIZE_NFKC` | `true` | NFKC 正規化 |
+| `MEMORY_NORMALIZE_WIDTH` | `narrow` | 幅の正規化 |
+| `MEMORY_VERIFY_TEXT` | `off` | `off`、`ascii`、`all` |
 
 ::: warning Docker のメモリ制限
-MygramDB のメモリ設定だけでは、プロセスの使用量を強制的に止めません。コンテナで運用する場合は、Compose の `mem_limit` や実行基盤側のメモリ制限も設定してください。
+MygramDB のメモリ設定だけでは、プロセスの使用量を強制的に止めません。コンテナで運用する場合は、Compose の `mem_limit` や実行基盤側のメモリ制限も設定してください（[リソース制限](#%E3%83%AA%E3%82%BD%E3%83%BC%E3%82%B9%E5%88%B6%E9%99%90)を参照）。
 :::
 
 #### ダンプ、ランキング、キャッシュ
 
-```bash
-DUMP_DIR=/var/lib/mygramdb/dumps
-DUMP_INTERVAL_SEC=600
-DUMP_RETAIN=3
-BM25_ENABLE=false
-BM25_K1=1.2
-BM25_B=0.75
-CACHE_ENABLED=true
-CACHE_MAX_MEMORY_MB=32
-CACHE_MIN_QUERY_COST_MS=10.0
-CACHE_TTL_SECONDS=3600
-```
-
-`DUMP_INTERVAL_SEC=600` は Compose と `.env.example` の値です。イメージの entrypoint ではデフォルトが `0` で、自動ダンプは無効になります。
+| 変数 | 例 | 意味 |
+| --- | --- | --- |
+| `DUMP_DIR` | `/var/lib/mygramdb/dumps` | ダンプのディレクトリ |
+| `DUMP_INTERVAL_SEC` | `600` | 自動ダンプの間隔（秒）。イメージの entrypoint ではデフォルトが異なります（[Compose とイメージのデフォルト](#compose-%E3%81%A8%E3%82%A4%E3%83%A1%E3%83%BC%E3%82%B7%E3%82%99%E3%81%AE%E3%83%86%E3%82%99%E3%83%95%E3%82%A9%E3%83%AB%E3%83%88)を参照） |
+| `DUMP_RETAIN` | `3` | 保持するダンプの数 |
+| `BM25_ENABLE` | `false` | BM25 ランキングを有効化 |
+| `BM25_K1` | `1.2` | BM25 の `k1` |
+| `BM25_B` | `0.75` | BM25 の `b` |
+| `CACHE_ENABLED` | `true` | クエリキャッシュを有効化 |
+| `CACHE_MAX_MEMORY_MB` | `32` | キャッシュのメモリ上限（MB） |
+| `CACHE_MIN_QUERY_COST_MS` | `10.0` | 結果をキャッシュする最小クエリコスト（ミリ秒） |
+| `CACHE_TTL_SECONDS` | `3600` | キャッシュエントリの有効期間（秒） |
 
 削除済みの `SNAPSHOT_*` ではなく `DUMP_*` を使ってください。
 
 #### MySQL TLS
 
-```bash
-MYSQL_DATETIME_TIMEZONE=+00:00
-MYSQL_SSL_ENABLE=false
-MYSQL_SSL_CA=
-MYSQL_SSL_CERT=
-MYSQL_SSL_KEY=
-MYSQL_SSL_VERIFY_SERVER_CERT=true
-```
+| 変数 | 例 | 意味 |
+| --- | --- | --- |
+| `MYSQL_DATETIME_TIMEZONE` | `+00:00` | `DATETIME` 値に適用するタイムゾーン |
+| `MYSQL_SSL_ENABLE` | `false` | MySQL 接続に TLS を使用 |
+| `MYSQL_SSL_CA` | 空 | CA 証明書のパス |
+| `MYSQL_SSL_CERT` | 空 | クライアント証明書のパス |
+| `MYSQL_SSL_KEY` | 空 | クライアント鍵のパス |
+| `MYSQL_SSL_VERIFY_SERVER_CERT` | `true` | サーバー証明書を検証 |
 
 #### API サーバー
 
@@ -171,21 +167,20 @@ MYSQL_SSL_VERIFY_SERVER_CERT=true
 Compose は TCP と HTTP のポートをホストの `127.0.0.1` に公開します。一方、コンテナは自身のネットワークインターフェースで待ち受ける必要があるため、`API_CONTAINER_BIND` と `API_HTTP_CONTAINER_BIND`（どちらもデフォルトは `0.0.0.0`）を使います。リバースプロキシやファイアウォールを設計に含めない限り、ホスト側のループバック公開を全インターフェース公開へ変更しないでください。
 :::
 
-```bash
-API_BIND=127.0.0.1                  # 直接起動するサーバーのbindアドレス
-API_PORT=11016                      # APIポート
-API_HTTP_ENABLE=true
-API_HTTP_BIND=127.0.0.1
-API_HTTP_PORT=8080
-API_ADMIN_TOKEN=CHANGE_ME_GENERATE_RANDOM_SECRET
-# Compose専用のコンテナ内リスナー。ホスト側ポートは127.0.0.1に限定されます
-API_CONTAINER_BIND=0.0.0.0
-API_HTTP_CONTAINER_BIND=0.0.0.0
-API_RATE_LIMIT_ENABLE=false
-API_RATE_LIMIT_CAPACITY=100
-API_RATE_LIMIT_REFILL_RATE=10
-API_RATE_LIMIT_MAX_CLIENTS=10000
-```
+| 変数 | 例 | 意味 |
+| --- | --- | --- |
+| `API_BIND` | `127.0.0.1` | 直接起動するサーバーの bind アドレス |
+| `API_PORT` | `11016` | API ポート |
+| `API_HTTP_ENABLE` | `true` | HTTP API を有効化 |
+| `API_HTTP_BIND` | `127.0.0.1` | 直接起動するサーバーの HTTP bind アドレス |
+| `API_HTTP_PORT` | `8080` | HTTP API ポート |
+| `API_ADMIN_TOKEN` | `CHANGE_ME_GENERATE_RANDOM_SECRET` | 管理トークン（Compose では必須。後述） |
+| `API_CONTAINER_BIND` | `0.0.0.0` | Compose 専用のコンテナ内リスナー。ホスト側ポートは `127.0.0.1` に限定される |
+| `API_HTTP_CONTAINER_BIND` | `0.0.0.0` | Compose 専用のコンテナ内 HTTP リスナー。ホスト側ポートは `127.0.0.1` に限定される |
+| `API_RATE_LIMIT_ENABLE` | `false` | レート制限を有効化 |
+| `API_RATE_LIMIT_CAPACITY` | `100` | レート制限のバケット容量 |
+| `API_RATE_LIMIT_REFILL_RATE` | `10` | レート制限の補充レート |
+| `API_RATE_LIMIT_MAX_CLIENTS` | `10000` | 追跡するクライアント数の上限 |
 
 `API_ADMIN_TOKEN` はコンテナ内リスナーが非ループバックであるため、Compose では必須です。`openssl rand -hex 32` で生成してください。TCP の管理コマンドには接続後に `AUTH <token>` が必要です。HTTP の `GET /config`、`GET /replication/status`、`POST /optimize` には `Authorization: Bearer <token>` を渡します。
 
@@ -203,10 +198,19 @@ Compose では `NETWORK_ALLOW_CIDRS` が必須で、`127.0.0.1/32`（`localhost`
 
 #### ロギング
 
-```bash
-LOG_LEVEL=info                      # ログレベル: debug, info, warn, error
-LOG_FORMAT=json                     # ログ形式: json または text
-```
+| 変数 | 例 | 意味 |
+| --- | --- | --- |
+| `LOG_LEVEL` | `info` | ログレベル: `debug`、`info`、`warn`、`error` |
+| `LOG_FORMAT` | `json` | ログ形式: `json` または `text` |
+
+#### Compose とイメージのデフォルト
+
+次の 2 つの変数は、イメージの entrypoint と、Compose および `.env.example` でデフォルトが異なります。
+
+| 変数 | Compose と `.env.example` | イメージの entrypoint |
+| --- | --- | --- |
+| `REPLICATION_AUTO_INITIAL_SNAPSHOT` | `true` | `false`。この変数を指定せずに `docker run` すると、`SYNC <table>` を実行するまで何も読み込まれない |
+| `DUMP_INTERVAL_SEC` | `600` | `0`。自動ダンプは無効になる |
 
 ### カスタム設定ファイル
 
@@ -491,6 +495,8 @@ docker stats
 ### 複数の MygramDB インスタンス
 
 読み取り容量や可用性を高めるには、ホストごとに同じ MySQL ソースを読むフルレプリカを配置し、それぞれ異なる `REPLICATION_SERVER_ID` を設定します。ready なインスタンスだけにトラフィックを送ってください。各レプリカはインデックス全体を持つため、1 ノードあたりのメモリは減りません。
+
+<DocDiagram name="ha-topology" alt="1台の MySQL プライマリが binlog を server_id の異なる3台の独立した MygramDB ノードへ複製し、/health/ready で判定するロードバランサがアプリケーションの検索トラフィックを振り分ける構成図" />
 
 同じホストで同梱 Compose スタックを複数起動する場合は、MySQL、TCP、HTTP の公開ポートをスタックごとに変え、`REPLICATION_SERVER_ID` と認証情報も適切に設定してください。`-p` のプロジェクト名はコンテナ名とボリューム名を分けるだけで、公開ポートは変えません。アプリには `API_PORT` と `API_HTTP_PORT` を設定します。`MYSQL_HOST_PORT` でホスト側の MySQL ポートを変え、`MYSQL_PORT` はコンテナ内ポート（通常 3306）のままにしてください。異なるテーブルを分担させる場合は、アプリ側でクエリの送信先を選びます。
 

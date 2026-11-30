@@ -23,28 +23,26 @@ MygramDB は、GTID ベースの binlog イベントを MySQL から読み取り
 **ROW 形式**の binlog は「どの行がどう変わったか」を記録する形式です。MygramDB は変更後の行データを使ってインデックスを更新するため、STATEMENT 形式では足りず、ROW 形式が必要です。
 :::
 
-ソースサーバーは次の要件を満たす必要があります。
+ソースサーバーは次の要件を満たす必要があります。確認はソースで実行します。満たしていない設定があると、「拒否コード」列のコードで起動が停止します（[ソースとテーブルの検証](#%E3%82%BD%E3%83%BC%E3%82%B9%E3%81%A8%E3%83%86%E3%83%BC%E3%83%95%E3%82%99%E3%83%AB%E3%81%AE%E6%A4%9C%E8%A8%BC)を参照）。
 
-| 項目 | 必要な値 | 理由 |
-| --- | --- | --- |
-| データベース | MySQL 8.4/9.7/26.x、または MariaDB 10.11 以降（11.x と 12.x を含む） | 対応バージョン。MariaDB は 10.11、11.4、11.8、12.3 でテストしている |
-| バイナリログ | `log_bin=ON` | 無効だと読み取る binlog がない |
-| GTID | MySQL は `gtid_mode=ON`。MariaDB はネイティブ GTID（設定不要） | MygramDB は GTID で読み取り位置を管理する |
-| binlog 形式 | `binlog_format=ROW` | row イベントに変更後のデータが含まれる |
-| 行イメージ | `binlog_row_image=FULL` | `UPDATE` と `DELETE` のイベントに、MygramDB が使うカラムをすべて含める |
-| 行メタデータ | `binlog_row_metadata=FULL` | 各 `TABLE_MAP` イベントにカラム名が含まれる |
-| チェックサム | `binlog_checksum=CRC32` | 適用前にすべてのイベントの整合性を検査する |
-| 権限 | 後述の権限を付与したレプリケーションユーザー | 「レプリケーションユーザーを作成」を参照 |
+| 項目 | 必要な値 | 確認方法 | 拒否コード | 理由 |
+| --- | --- | --- | --- | --- |
+| データベース | MySQL 8.4/9.7/26.x、または MariaDB 10.11 以降（11.x と 12.x を含む） | `SELECT VERSION();` | 該当なし | 対応バージョン。MariaDB は 10.11、11.4、11.8、12.3 でテストしている |
+| バイナリログ | `log_bin=ON` | `SHOW VARIABLES LIKE 'log_bin';` | `2008` | 無効だと読み取る binlog がない |
+| GTID | MySQL は `gtid_mode=ON`。MariaDB はネイティブ GTID（設定不要） | MySQL: `SHOW VARIABLES LIKE 'gtid_mode';` | `2006`（MySQL） | MygramDB は GTID で読み取り位置を管理する |
+| binlog 形式 | `binlog_format=ROW` | `SHOW VARIABLES LIKE 'binlog_format';` | `2008` | row イベントに変更後のデータが含まれる |
+| 行イメージ | `binlog_row_image=FULL` | `SHOW VARIABLES LIKE 'binlog_row_image';` | `2008` | `UPDATE` と `DELETE` のイベントに、MygramDB が使うカラムをすべて含める |
+| 行メタデータ | `binlog_row_metadata=FULL` | `SHOW VARIABLES LIKE 'binlog_row_metadata';` | `2008` | 各 `TABLE_MAP` イベントにカラム名が含まれる |
+| チェックサム | `binlog_checksum=CRC32` | `SHOW VARIABLES LIKE 'binlog_checksum';` | `2008` | 適用前にすべてのイベントの整合性を検査する |
+| イベント圧縮 | MySQL は `binlog_transaction_compression` が OFF、MariaDB は `log_bin_compress` が OFF | `SHOW VARIABLES LIKE '%compress%';` | `2008` | 圧縮された binlog イベントを MygramDB はデコードしない |
+| 部分 JSON | MySQL は `binlog_row_value_options` に `PARTIAL_JSON` を含めない | `SHOW VARIABLES LIKE 'binlog_row_value_options';` | `2008` | 部分 JSON の更新（`PARTIAL_UPDATE_ROWS_EVENT`）はデコードしない |
+| ストレージエンジン内蔵ログ | MariaDB は `binlog_storage_engine` が未設定 | `SHOW VARIABLES LIKE 'binlog_storage_engine';` | `2008` | エンジン統合のバイナリログにはイベント単位のチェックサムがない |
+| レプリカの更新ログ | ソース自体がレプリカの場合のみ、MySQL は `log_replica_updates=ON`、MariaDB は `log_slave_updates=ON` | `SHOW VARIABLES LIKE 'log_%_updates';` | `2008` | 満たさないと、ソースへ複製された変更がそのバイナリログに届かない |
+| 権限 | 後述の権限を付与したレプリケーションユーザー | `SHOW GRANTS FOR 'repl_user'@'%';` | 該当なし | 「レプリケーションユーザーを作成」を参照 |
 
 ### GTID モードを有効化
 
-GTID モードが有効かを確認します。
-
-```sql
-SHOW VARIABLES LIKE 'gtid_mode';
-```
-
-GTID モードが OFF の場合は有効にします。
+`gtid_mode` が `ON` でない場合は有効にします。
 
 ```sql
 -- GTID モードを有効化
@@ -66,20 +64,22 @@ MariaDB は MySQL と似ていますが、GTID の表現形式が異なります
 
 ### バイナリログを設定
 
-ROW 形式でバイナリログが有効になっているか確認します。
+[要件の表](#mysql-%E3%82%B5%E3%83%BC%E3%83%8F%E3%82%99%E3%83%BC%E8%A6%81%E4%BB%B6)の確認で別の値が返った場合は、ROW 形式に設定します。
 
 ```sql
--- バイナリログ形式を確認
-SHOW VARIABLES LIKE 'binlog_format';
-SHOW VARIABLES LIKE 'binlog_row_image';
-SHOW VARIABLES LIKE 'binlog_row_metadata';
-
 -- ROW 形式に設定（my.cnf に追加して再起動）
 SET GLOBAL binlog_format = ROW;
 SET GLOBAL binlog_row_image = FULL;
 ```
 
-`binlog_row_metadata` は動的に変更できるため、再起動は不要です。MySQL では `SET PERSIST`、MariaDB では `SET GLOBAL` を使います。あわせて、サーバー設定ファイルの `[mysqld]` に、`binlog_format`、`binlog_row_image` と並べて `binlog_row_metadata = FULL` を書いてください。MariaDB では、これが再起動後も設定を維持する手段になります。
+```ini
+[mysqld]
+binlog_format = ROW
+binlog_row_image = FULL
+binlog_row_metadata = FULL
+```
+
+`binlog_row_metadata` は動的に変更できるため、再起動は不要です。MySQL では `SET PERSIST`、MariaDB では `SET GLOBAL` を使います。あわせて `[mysqld]` にも書いてください。MariaDB では、これが再起動後も設定を維持する手段になります。
 
 ::: code-group
 
@@ -99,16 +99,7 @@ SET GLOBAL binlog_row_metadata = FULL;
 
 ### ソースとテーブルの検証
 
-レプリケーションが有効な場合、起動時にダンプの復元とリスナーの公開より先に、ソースと設定済みテーブルを確認します。リーダーは再接続のたびにソースの確認を繰り返し、テーブルもそのテーブルに影響する DDL の後にもう一度確認します。条件を満たさない場合は、表のコードで停止します。
-
-| 要件 | 拒否コード |
-| --- | --- |
-| `log_bin=ON` | `2008` |
-| MySQL の `gtid_mode=ON` | `2006` |
-| `binlog_format=ROW`、`binlog_row_image=FULL`、`binlog_row_metadata=FULL` | `2008` |
-| `binlog_checksum=CRC32`、binlog のトランザクション/イベント圧縮なし、MySQL の `PARTIAL_JSON` 行値なし | `2008` |
-| ソース自体がレプリカの場合、MySQL では `log_replica_updates=ON`、MariaDB では `log_slave_updates=ON` | `2008` |
-| MariaDB で `binlog_storage_engine` が未設定 | `2008` |
+レプリケーションが有効な場合、起動時にダンプの復元とリスナーの公開より先に、ソースと設定済みテーブルを確認します。リーダーは再接続のたびにソースの確認を繰り返し、テーブルもそのテーブルに影響する DDL の後にもう一度確認します。条件を満たさない場合は、サーバー設定なら[要件の表](#mysql-%E3%82%B5%E3%83%BC%E3%83%8F%E3%82%99%E3%83%BC%E8%A6%81%E4%BB%B6)のコード、テーブルなら以下の一覧のコードで停止します。
 
 MySQL では、ソースがレプリカかどうかを調べるために `SHOW REPLICA STATUS` を実行します。このため、レプリケーションユーザーには `REPLICATION CLIENT` が必要です。MariaDB は `gtid_slave_pos` を使うので、この追加権限は要りません。
 
@@ -134,9 +125,14 @@ MariaDB では、旧形式の `TIME(n)`、`DATETIME(n)`、`TIMESTAMP(n)`（`n > 
 
 ### セッションのステートメント時間制限 {#session-statement-limit}
 
-ソース側にステートメントの時間制限があると、スナップショットの `SELECT` が打ち切られることがあります。そのため、ソースへのすべての接続で、MySQL では `SET SESSION max_execution_time = 0`、MariaDB では `SET SESSION max_statement_time = 0` を実行します。影響を受けるのはそのセッションだけです。ソースがこの文を拒否しても接続は維持され、MygramDB はネイティブのエラー番号つきで `session_statement_limit_not_lifted` をログに記録します。
+ソース側にステートメントの時間制限があると、スナップショットの `SELECT` が打ち切られることがあります。そのため、ソースへのすべての接続で、下表の文を実行して制限を解除します。影響を受けるのはそのセッションだけです。ソースがこの文を拒否しても接続は維持され、MygramDB はネイティブのエラー番号つきで `session_statement_limit_not_lifted` をログに記録します。
 
-制限が解除されないまま強制された場合（MySQL の `3024`、MariaDB の `1969`）は `2001` として報告され、ソースまたはプロキシの制限からこのアカウントを除外するよう促すヒントが付きます。このエラーの後、自動ロードはそのテーブルを断念します。アカウントを制限の対象外にしてから、`SYNC <table>` を実行してください。
+| | MySQL | MariaDB |
+| --- | --- | --- |
+| 各接続で実行する文 | `SET SESSION max_execution_time = 0` | `SET SESSION max_statement_time = 0` |
+| 制限が強制され続けた場合のネイティブエラー | `3024` | `1969` |
+
+制限が解除されないまま強制された場合は `2001` として報告され、ソースまたはプロキシの制限からこのアカウントを除外するよう促すヒントが付きます。このエラーの後、自動ロードはそのテーブルを断念します。アカウントを制限の対象外にしてから、`SYNC <table>` を実行してください。
 
 ### レプリケーションユーザーを作成
 
@@ -243,17 +239,23 @@ replication:
 
 各テーブルには `<database>.<table>` というテーブル識別子があります。すべてのテーブルが 1 つの DB にある場合は、`articles` のような修飾なしの名前も使えます。設定が 2 つ以上の DB にまたがる場合、`SYNC`、`SEARCH`、各種クライアント API では修飾名を使ってください。
 
-各テーブルは、それぞれ `START TRANSACTION WITH CONSISTENT SNAPSHOT` で独自の一貫性スナップショットを取ります。MySQL では、トランザクションを開く直前に読んだ保守的な GTID 下限から開始するため、短い区間の変更が冪等に再適用されることがあります。MariaDB では、スナップショット自体の正確な binlog 位置を `BINLOG_GTID_POS` で GTID に変換して開始します。
+各テーブルは、それぞれ `START TRANSACTION WITH CONSISTENT SNAPSHOT` で独自の一貫性スナップショットを取ります。ストリーミングは、[レプリケーション開始オプション](#%E3%83%AC%E3%83%95%E3%82%9A%E3%83%AA%E3%82%B1%E3%83%BC%E3%82%B7%E3%83%A7%E3%83%B3%E9%96%8B%E5%A7%8B%E3%82%AA%E3%83%95%E3%82%9A%E3%82%B7%E3%83%A7%E3%83%B3)の `snapshot` に示す位置から始まります。
 
 テーブルは、スナップショット、再生、追従がすべて終わった時点で初期化済みになります。複数のテーブルを読み込む間は、テーブルごとにソースの位置が少しずれることがあります。レプリケーションが有効な場合、実行中の `SYNC` は共有リーダーを使うため、設定済みの全テーブルへの読み取りが `6029` を返します。
 
 ## レプリケーション開始オプション
 
-`replication.start_from` で開始位置を指定します。
+`replication.start_from` で開始位置を指定します。各モードが開始する位置は、ソースによって異なります。
+
+| `start_from` | MySQL | MariaDB |
+| --- | --- | --- |
+| `snapshot` | 初期スナップショットトランザクションを開く前に取得した保守的な GTID 下限。短い区間の変更が冪等に再適用されることがある | スナップショット自体の正確な binlog 位置を、`BINLOG_GTID_POS` で GTID に変換したもの |
+| `latest` | `SHOW BINARY LOG STATUS` で得た現在位置 | `SELECT @@GLOBAL.gtid_binlog_pos` で得た現在位置 |
+| `gtid=<position>` | GTID セット。`UUID[:tag]:txn[-txn]` の区間を、UUID ごとにカンマ区切りで指定する。トランザクション番号は `2^63−1` 未満 | MariaDB 独自の形式で、`domain-server-seq` をカンマ区切りで指定する |
 
 ### snapshot（推奨）
 
-MySQL では、初期スナップショットトランザクションの開始前に取得した保守的な GTID 下限から開始します。MariaDB では、スナップショットが記録した正確な binlog 位置を GTID に変換して開始します。
+初期スナップショットと一緒に取得した位置から開始します（上の表を参照）。
 
 ```yaml
 replication:
@@ -266,7 +268,6 @@ replication:
 
 **動作:**
 - データの一貫性のため `START TRANSACTION WITH CONSISTENT SNAPSHOT` を使用
-- MySQL ではスナップショットトランザクションの開始前に保守的な GTID 下限を取得し、MariaDB ではスナップショット自体の binlog 位置を記録
 
 **使うタイミング:**
 - 初期セットアップ（ほとんどの場合に推奨）
@@ -283,7 +284,6 @@ replication:
 ```
 
 **動作:**
-- 最新の GTID の取得には、MySQL では `SHOW BINARY LOG STATUS`、MariaDB では `SELECT @@GLOBAL.gtid_binlog_pos` を使用
 - MygramDB 起動後の変更のみを取得
 
 **使うタイミング:**
@@ -292,7 +292,7 @@ replication:
 
 ### `gtid=<position>` {#start-from-gtid}
 
-検証済みの GTID セットまたはリストから開始します。MySQL は `UUID[:tag]:txn[-txn]` の区間を、UUID ごとにカンマ区切りで受け付けます。トランザクション番号は `2^63−1` 未満でなければなりません。MariaDB は独自の形式で、`domain-server-seq` をカンマ区切りで受け付けます。
+検証済みの GTID セットまたはリストから開始します。受け付ける形式は、ソースごとに上の表のとおりです。
 
 ::: info タグ付き GTID とは
 MySQL 8.4 以降では、トランザクションのまとまりにタグを付けられます。表記は `UUID:tag:txn` です（例: `3E11FA47-71CA-11E1-9E33-C80AA9429562:batch:1-50`）。同じソースでも、タグ付きとタグなしの GTID は別々に数えられます。MygramDB はタグ付きのトランザクションも複製し、ほかの GTID と同じようにレプリケーション位置へ記録します。
@@ -323,6 +323,8 @@ MygramDB は次の操作を自動的に処理します。
 - **DELETE**（DELETE_ROWS イベント）
   - インデックスとドキュメントストアからドキュメントを削除
 
+<DocDiagram name="live-replication-sequence" alt="MySQL が行イベントを上限付きキューへ送り、ワーカーが1件ずつ取り出して Index と DocStore を更新し、影響するキャッシュを無効化するシーケンス図" />
+
 ### DDL 操作
 
 ::: warning スキーマ変更後は再同期を検討
@@ -331,55 +333,24 @@ MygramDB は次の操作を自動的に処理します。
 
 MygramDB は次の DDL を処理します。
 
-#### TRUNCATE TABLE
+| 文 | MygramDB の動作 | 復旧 |
+| --- | --- | --- |
+| `TRUNCATE TABLE` | テーブルのすべてのドキュメントとすべてのポスティングリストをクリアし、ドキュメント ID カウンターをリセットする | 不要 |
+| `DROP TABLE`（複数テーブル指定のどこかに設定済みテーブルがある場合を含む） | GTID を進める前にレプリケーションを停止し、現在のインデックスとドキュメントストアはそのまま残す。設定済みテーブルを自動でクリアすることはない | 互換性のあるスキーマを戻すか設定を更新してから、`SYNC` を実行する |
+| 設定済みカラムと無関係な `ALTER TABLE`（例: `ADD COLUMN new_col VARCHAR(100)`） | 警告を出したうえで継続する | 不要 |
+| 設定済みの主キー、テキストソース、フィルタカラムに互換性のない変更を加える `ALTER TABLE`（例: `MODIFY COLUMN content TEXT`） | GTID を進める前にレプリケーションを停止する | スキーマまたは設定を修正してから `SYNC` を実行する。再起動だけではレプリケーションは再開しない |
+| `CREATE INDEX`、`DROP INDEX` | `ALTER TABLE` と同様に、監視対象テーブルのスキーマを再検証する。設定済みの `primary_key` に必要な単独カラムの UNIQUE インデックスを削除すると、スキーマが非互換になり、GTID を進める前に停止する | 条件を満たす `PRIMARY KEY` または `UNIQUE NOT NULL` 制約を戻してから、`SYNC` を実行する |
+| 名前変更: `RENAME TABLE`、`ALTER TABLE ... RENAME TO`、`ALTER TABLE ... AS`、設定済みテーブル名への名前変更 | どちらの方向も認識する。リーダーは GTID を進める前に変更前と変更後の修飾名を照合する。設定済みテーブルの識別子が変わる名前変更では停止する | スキーマを意図した状態にし、設定を更新してから `SYNC` を実行する |
+| パーティションの `DROP`、`TRUNCATE`、`EXCHANGE`、`CONVERT`、テーブルスペースの `DISCARD`、`IMPORT`、`CREATE OR REPLACE TABLE` | 設定済みテーブルの行を row イベントなしで削除・置換・移動するため、`2017` で停止する | 変更に対処してから `SYNC` を実行する |
+| 設定済みデータベースに対する `DROP DATABASE` | 識別子の大文字小文字にかかわらず `2012` で停止する | 該当なし |
 
-対象テーブルのインデックスとドキュメントストアを自動的にクリアします。
-
-```sql
-TRUNCATE TABLE articles;
-```
-
-MygramDB は次の処理を行います。
-- テーブルのすべてのドキュメントをクリア
-- すべてのポスティングリストをクリア
-- ドキュメント ID カウンターをリセット
-
-#### DROP TABLE
-
-```sql
-DROP TABLE articles;
-```
-
-複数テーブルを指定した `DROP TABLE` では、設定済みテーブルがリストのどこにあっても検知します。MygramDB は GTID を進める前にレプリケーションを停止し、現在のインデックスとドキュメントストアをそのまま残します。設定済みテーブルを自動でクリアすることはありません。互換性のあるスキーマを戻すか設定を更新してから、`SYNC` でテーブルを再構築してください。
-
-#### ALTER TABLE
-
-設定済みカラムと無関係な変更は、警告を出したうえで継続できます。設定済みの主キー、テキストソース、フィルタカラムに互換性のない変更を加えた場合は、GTID を進める前にレプリケーションを停止します。
-
-```sql
-ALTER TABLE articles ADD COLUMN new_col VARCHAR(100);
-ALTER TABLE articles MODIFY COLUMN content TEXT;
-```
-
-**復旧:** スキーマまたは設定を修正してから、`SYNC` でテーブルを再構築してください。互換性のない DDL の後は、再起動だけではレプリケーションは再開しません。
-
-#### CREATE INDEX と DROP INDEX
-
-`CREATE INDEX` と `DROP INDEX` の後も、`ALTER TABLE` と同様に監視対象テーブルのスキーマを再検証します。設定済みの `primary_key` に必要な単独カラムの UNIQUE インデックスを削除すると、スキーマが非互換になり、GTID を進める前にレプリケーションが停止します。条件を満たす `PRIMARY KEY` または `UNIQUE NOT NULL` 制約を戻してから、`SYNC` でテーブルを再構築してください。
-
-#### RENAME TABLE と `ALTER TABLE ... RENAME TO`
-
-MygramDB は、`ALTER TABLE ... RENAME TO`、`ALTER TABLE ... AS`、設定済みテーブル名への名前変更を含め、どちらの方向の名前変更も認識します。
+どちらの方向の名前変更も認識します。
 
 ```sql
 ALTER TABLE articles_archive RENAME TO articles;
 ALTER TABLE articles RENAME TO articles_archive;
 RENAME TABLE articles_archive TO articles;
 ```
-
-リーダーは、GTID を進める前に変更前と変更後の修飾名を照合します。設定済みテーブルの識別子が変わる名前変更ではレプリケーションが停止します。スキーマを意図した状態にし、設定を更新してから `SYNC` を実行してください。
-
-次の DDL は、設定済みテーブルの行を row イベントなしで削除・置換・移動するため、`2017` で停止します。パーティションの `DROP`、`TRUNCATE`、`EXCHANGE`、`CONVERT`、テーブルスペースの `DISCARD`、`IMPORT`、`CREATE OR REPLACE TABLE` です。変更に対処してから `SYNC` を実行してください。設定済みデータベースに対する `DROP DATABASE` は、識別子の大文字小文字にかかわらず `2012` で停止します。通常の `TRUNCATE TABLE` は、前述のとおりインデックスとドキュメントストアをクリアします。
 
 ## サポートされているカラム型
 
@@ -422,13 +393,13 @@ MygramDB は、テーブルが設定対象かを判断する前に、各カラ�
 ### GTID 一貫性
 
 - スナップショットと binlog レプリケーションは、一貫性のあるスナップショットトランザクションで調整します
-- MySQL では保守的な GTID 下限を使うため、トランザクション開始前の短い区間の変更が冪等に再適用されることがあります。MariaDB ではスナップショット自体の正確な binlog 位置を記録します
+- 開始位置は MySQL と MariaDB で異なり、トランザクション開始前の短い区間の変更が冪等に再適用されることがあります。詳しくは[レプリケーション開始オプション](#%E3%83%AC%E3%83%95%E3%82%9A%E3%83%AA%E3%82%B1%E3%83%BC%E3%82%B7%E3%83%A7%E3%83%B3%E9%96%8B%E5%A7%8B%E3%82%AA%E3%83%95%E3%82%9A%E3%82%B7%E3%83%A7%E3%83%B3)を参照してください
 
 ### GTID 位置と復旧 {#gtid-position}
 
-- `start_from: snapshot` は、MySQL では保守的な GTID 下限、MariaDB ではスナップショット位置を使います。`latest` と明示的な `gtid=...` は、設定した開始位置を使います
+- `start_from` は、[レプリケーション開始オプション](#%E3%83%AC%E3%83%95%E3%82%9A%E3%83%AA%E3%82%B1%E3%83%BC%E3%82%B7%E3%83%A7%E3%83%B3%E9%96%8B%E5%A7%8B%E3%82%AA%E3%83%95%E3%82%9A%E3%82%B7%E3%83%A7%E3%83%B3)のとおりに開始位置を決めます
 - `DUMP SAVE` は GTID をダンプに記録し、`DUMP LOAD` または起動時復元はその GTID をリーダーの次の位置として設定します。手動の `DUMP LOAD` 前からリーダーが停止していた場合は、読み込み後も停止したままです。
-- 初期 `SYNC` は、MySQL では保守的な下限、MariaDB ではスナップショット自体の binlog 位置を使います。通常の引き継ぎでは、`SYNC` 前にドレインした GTID から共有リーダーを再開します。`2017` の復旧ではスナップショットマーカーから再開し、デコードできない区間を越えます
+- 初期 `SYNC` は、`start_from: snapshot` と同じ位置を取得します。通常の引き継ぎでは、`SYNC` 前にドレインした GTID から共有リーダーを再開します。`2017` の復旧ではスナップショットマーカーから再開し、デコードできない区間を越えます
 
 ### 自動検証
 
@@ -503,31 +474,11 @@ OK AUTHENTICATED
 
 ### "GTID mode is not enabled on MySQL server"
 
-**解決策**: MySQL サーバーで GTID モードを有効にします。
-
-```sql
-SET GLOBAL enforce_gtid_consistency = ON;
-SET GLOBAL gtid_mode = OFF_PERMISSIVE;
-SET GLOBAL gtid_mode = ON_PERMISSIVE;
-SET GLOBAL gtid_mode = ON;
-```
-
-その後、MygramDB を再起動します。
+**解決策**: [GTID モードを有効化](#gtid-%E3%83%A2%E3%83%BC%E3%83%88%E3%82%99%E3%82%92%E6%9C%89%E5%8A%B9%E5%8C%96)の手順で GTID モードを有効にし、MygramDB を再起動します。
 
 ### "Binary log format is not ROW"
 
-**解決策**: binlog 形式を ROW に設定します。
-
-```sql
-SET GLOBAL binlog_format = ROW;
-```
-
-または `my.cnf` に追加して MySQL を再起動します。
-
-```ini
-[mysqld]
-binlog_format = ROW
-```
+**解決策**: [バイナリログを設定](#%E3%83%8F%E3%82%99%E3%82%A4%E3%83%8A%E3%83%AA%E3%83%AD%E3%82%AF%E3%82%99%E3%82%92%E8%A8%AD%E5%AE%9A)の手順で binlog 形式を ROW に設定し、`my.cnf` にも書いてください。
 
 ### 起動中に MygramDB が終了する {#startup-exit}
 
@@ -569,7 +520,7 @@ Configured filter column 'comic_type_id' expects type 'int' but MySQL reports 't
 
 ### "Lost connection to MySQL server during query"
 
-接続断や再試行可能なソースクエリエラーが起きると、最後に適用した GTID からイベントを再処理します。デッドロック（`1213`）、クエリ中断（`1317`）、スキーマメタデータ取得中の接続断も対象です。一時的なメタデータ取得エラーは、スキーマ非互換として扱いません。同じ GTID で処理に 3 回連続して失敗するとレプリケーションが停止します。その場合は、報告されたエラーの原因を取り除いてから復旧してください。次のバックオフ項目は、将来の互換性のために受け付けますが、現在は適用されません。
+接続断や再試行可能なソースクエリエラーが起きると、最後に適用した GTID からイベントを再処理します（[自動再接続](#%E8%87%AA%E5%8B%95%E5%86%8D%E6%8E%A5%E7%B6%9A)を参照）。同じ GTID で処理に 3 回連続して失敗するとレプリケーションが停止します。その場合は、報告されたエラーの原因を取り除いてから復旧してください。次のバックオフ項目は、将来の互換性のために受け付けますが、現在は適用されません。
 
 ```yaml
 replication:
@@ -645,4 +596,4 @@ replication:
 
 - [SYNC コマンドガイド](/ja/docs/sync-command) - 手動スナップショット同期
 - [設定ガイド](/ja/docs/configuration) - 設定リファレンス
-- [プロトコルリファレンス](/ja/docs/protocol) - REPLICATION コマンド
+- [管理コマンド](/ja/docs/admin-commands#replication-status) - REPLICATION コマンド
