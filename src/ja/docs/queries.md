@@ -202,13 +202,13 @@ OK FACET <returned_value_count> <total_distinct_values>
 
 検索語を省略すると、インデックス済みのすべての行を `FILTER` で絞り込んだものが集計対象になります。集計対象をクエリで絞る場合は、`AND`、`NOT`、`FILTER`、`LIMIT`、`OFFSET` の各句を使えます。`SORT`、`HIGHLIGHT`、`FUZZY` は `FACET` では使えず、`ERROR 3000 FACET: Unknown clause: <token>` になります。
 
-`FACET` も `SEARCH` と同じ可用性の確認を受けます。ダンプのロード中は `ERROR 6028`、テーブルが同期中、またはまだ初期データがない間は `ERROR 6029` を返します（[テーブルの可用性](/ja/docs/query-syntax#テーブルの可用性)を参照）。
+`FACET` も `SEARCH` と同じ可用性の確認を受けます。ダンプのロード中は `ERROR 6028`、テーブルが同期中、またはまだ初期データがない間は `ERROR 6029` を返します（[テーブルの可用性](/ja/docs/query-syntax#%E3%83%86%E3%83%BC%E3%83%95%E3%82%99%E3%83%AB%E3%81%AE%E5%8F%AF%E7%94%A8%E6%80%A7)を参照）。
 
 FACET は HTTP でも `POST /tables/{identity}/facet` から利用できます。HTTP ボディでは `column`、任意の `q`、任意の `mode`、任意の `filters`、任意の `limit`、任意の `offset` を指定します。
 
 ## 同義語展開
 
-同義語辞書（`tables[*].synonyms.enable: true`、[設定](/ja/docs/configuration#テーブル単位の同義語)を参照）が有効な場合、検索語句はクエリ時に同義語の OR グループへ自動展開されます。クエリの構文は変わりません。たとえば `car` を検索すると、TSV 辞書で同じグループに定義された `automobile` や `vehicle` にもマッチします。
+同義語辞書（`tables[*].synonyms.enable: true`、[設定](/ja/docs/configuration#%E3%83%86%E3%83%BC%E3%83%95%E3%82%99%E3%83%AB%E5%8D%98%E4%BD%8D%E3%81%AE%E5%90%8C%E7%BE%A9%E8%AA%9E)を参照）が有効な場合、検索語句はクエリ時に同義語の OR グループへ自動展開されます。クエリの構文は変わりません。たとえば `car` を検索すると、TSV 辞書で同じグループに定義された `automobile` や `vehicle` にもマッチします。
 
 同義語はテーブルごとの設定です。あいまい検索は別の実行パスを使うため、同じクエリ内では同義語展開と組み合わせません。
 

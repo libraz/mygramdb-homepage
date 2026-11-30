@@ -26,6 +26,17 @@ This page covers the application clients for Node.js, Python, and Go, plus where
 
 The C/C++ SDK installs the CMake targets `MygramDB::client_static` and `MygramDB::client_shared` and a `mygramclient.pc` pkg-config file.
 
+The next client releases add the features below. Each cell shows the client version that provides it.
+
+| Feature | Node.js | Python | Go | Minimum server |
+|---------|---------|--------|----|----------------|
+| Match-all queries (no search text) | 1.8.0 | 1.7.0 | v0.8.0 | v1.14.0 |
+| `IS NULL` / `IS NOT NULL` filters | 1.8.0 | 1.7.0 | v0.8.0 | v1.14.0 |
+| `count` in match-all mode | 1.8.0 | 1.7.0 | v0.8.0 | v1.14.0 |
+| Readiness reason in `INFO` | 1.8.0 | 1.7.0 | v0.8.0 | v1.13.0 |
+
+These versions are not published yet. Until they are, the installed clients do not have these options.
+
 ::: tip Releases for MygramDB v1.12
 Use `mygramdb-client` 1.7.0 (Node.js), `mygramdb-client` 1.6.0 (Python), or `go-mygram-client` v0.7.0 (Go) or later with v1.11 and v1.12 servers. These releases frame each reply by the command that produced it, so `FACET`, `CONFIG HELP <path>`, `SYNC STATUS`, and a failing `HIGHLIGHT` or `DEBUG` search are read to their real end. They also quote by Unicode `White_Space` like the server, and name the `1008` and `1009` configuration-variable errors.
 :::
@@ -228,6 +239,84 @@ fmt.Println(resp.Results)
 ::: warning Parsed expressions changed shape
 The parsed `SearchExpression` returned by `parseSearchExpression()` / `parse_search_expression()` / `ParseSearchExpression()` no longer has `optionalTerms` / `optional_terms` / `OptionalTerms`; the field was always empty. `requiredIsGroup` and `excludedIsGroup` (`required_is_group`, `excluded_is_group`; `RequiredIsGroup`, `ExcludedIsGroup`) run parallel to the required and excluded terms and mark the entries that are `(...)` groups, so a quoted phrase shaped like a group, such as `"(a OR b)"`, stays a literal phrase. Code that read the removed field must drop it.
 :::
+
+## Queries Without Search Text
+
+Match-all mode lists or counts rows by filter alone, and `IS NULL` / `IS NOT NULL` filters test whether a column has a stored value. Both need a v1.14.0 server and are available from Node.js `mygramdb-client` 1.8.0, Python `mygramdb-client` 1.7.0, and `go-mygram-client` v0.8.0. See [Query Guide](/docs/queries) for the server behavior.
+
+::: code-group
+
+```ts [Node.js]
+const live = await client.search('articles', '', {
+  queryMode: 'matchAll',
+  filters: [{ column: 'deleted_at', op: 'IS NULL' }],
+  sortColumn: 'created_at',
+  limit: 20
+})
+
+const unpublished = await client.count('articles', '', {
+  queryMode: 'matchAll',
+  filters: { published_at: { op: 'IS NULL' } }
+})
+```
+
+```python [Python]
+from mygramdb_client import (
+    CountOptions,
+    FilterCondition,
+    FilterOp,
+    QueryMode,
+    SearchOptions,
+)
+
+live = await client.search(
+    'articles',
+    '',
+    SearchOptions(
+        query_mode=QueryMode.MATCH_ALL,
+        filter_conditions=[FilterCondition('deleted_at', op=FilterOp.IS_NULL)],
+        sort_column='created_at',
+        limit=20,
+    ),
+)
+
+unpublished = await client.count(
+    'articles',
+    '',
+    CountOptions(
+        query_mode=QueryMode.MATCH_ALL,
+        filter_conditions=[FilterCondition('published_at', op=FilterOp.IS_NULL)],
+    ),
+)
+```
+
+```go [Go]
+live, _ := client.Search("articles", "", mygram.SearchOptions{
+	QueryMode: mygram.QueryMatchAll,
+	FilterConditions: []mygram.FilterCondition{
+		{Key: "deleted_at", Op: mygram.FilterIsNull},
+	},
+	SortColumn: "created_at",
+	Limit:      20,
+})
+fmt.Println(live.TotalCount)
+
+unpublished, _ := client.Count("articles", "", mygram.CountOptions{
+	QueryMode: mygram.QueryMatchAll,
+	FilterConditions: []mygram.FilterCondition{
+		{Key: "published_at", Op: mygram.FilterIsNull},
+	},
+})
+fmt.Println(unpublished.Count)
+```
+
+:::
+
+In match-all mode the query must be the empty string, and `AND` terms still act as search terms. The clients refuse highlight, fuzzy, and sorting by `_score` in this mode before sending, because each needs search text. Outside match-all mode they also refuse a query that is empty or made only of Unicode whitespace, since a v1.14.0 server would answer it with every row.
+
+The server reports why it is not ready in the `INFO` readiness reason (v1.13.0 or later). The same releases expose it as `readinessReason` (Node.js), `readiness_reason` (Python), and `ServerInfo.ReadinessReason` (Go).
+
+Node.js 1.8.0 also fixes `facet()` with a `query`, which used to send a `QUERY` keyword the server does not have.
 
 ## Advanced Search and Administration
 

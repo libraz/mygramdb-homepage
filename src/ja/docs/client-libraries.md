@@ -26,6 +26,17 @@ MygramDB には、アプリケーションコードから使える公式の TCP 
 
 C/C++ SDK は、CMake ターゲットの `MygramDB::client_static` と `MygramDB::client_shared`、および pkg-config 用の `mygramclient.pc` をインストールします。
 
+次のクライアントリリースで、以下の機能が加わります。各セルには、その機能を提供するクライアントのバージョンを示しています。
+
+| 機能 | Node.js | Python | Go | 必要なサーバー |
+|------|---------|--------|----|----------------|
+| match-all クエリ（検索語なし） | 1.8.0 | 1.7.0 | v0.8.0 | v1.14.0 |
+| `IS NULL` / `IS NOT NULL` フィルター | 1.8.0 | 1.7.0 | v0.8.0 | v1.14.0 |
+| match-all モードの `count` | 1.8.0 | 1.7.0 | v0.8.0 | v1.14.0 |
+| `INFO` の readiness reason | 1.8.0 | 1.7.0 | v0.8.0 | v1.13.0 |
+
+これらのバージョンはまだ公開されていません。公開されるまでは、インストールできるクライアントにこれらのオプションはありません。
+
 ::: tip MygramDB v1.12 向けのリリース
 v1.11 と v1.12 のサーバーには、`mygramdb-client` 1.7.0（Node.js）、`mygramdb-client` 1.6.0（Python）、`go-mygram-client` v0.7.0（Go）以降を使ってください。これらのリリースは応答をコマンドごとに区切って読むので、`FACET`、`CONFIG HELP <path>`、`SYNC STATUS`、失敗した `HIGHLIGHT` / `DEBUG` 付き検索の応答を正しい終端まで読み取ります。引用符付けもサーバーと同じく Unicode の `White_Space` に従い、設定変数のエラー `1008` と `1009` にも名前が付きました。
 :::
@@ -200,12 +211,7 @@ from mygramdb_client import (
 )
 
 async def main():
-    config = ClientConfig(
-        host='localhost',
-        port=11016,
-        admin_token=os.environ.get('MYGRAM_API_ADMIN_TOKEN', ''),
-    )
-    async with MygramClient(config) as client:
+    async with MygramClient(ClientConfig(host='localhost', port=11016)) as client:
         table = qualify_table_identity('articles', 'app_db')  # app_db.articles
         print(parse_table_identity(table))                    # ('app_db', 'articles')
 
@@ -243,6 +249,84 @@ fmt.Println(resp.Results)
 ::: warning 解析済み検索式の形が変わりました
 `parseSearchExpression()` / `parse_search_expression()` / `ParseSearchExpression()` が返す `SearchExpression` から、`optionalTerms` / `optional_terms` / `OptionalTerms` が削除されました。このフィールドは常に空でした。代わりに `requiredIsGroup` と `excludedIsGroup`（`required_is_group` / `excluded_is_group`、`RequiredIsGroup` / `ExcludedIsGroup`）が必須語・除外語の配列と同じ並びで、`(...)` グループの要素に印を付けます。そのため `"(a OR b)"` のようにグループに見える引用フレーズは、リテラルのフレーズとして扱われます。削除されたフィールドを読んでいるコードは修正してください。
 :::
+
+## 検索語なしのクエリ
+
+match-all モードは、検索語を使わずフィルターだけで行の一覧取得やカウントを行います。`IS NULL` / `IS NOT NULL` フィルターは、カラムに値が保存されているかどうかを判定します。どちらも v1.14.0 のサーバーが必要で、Node.js の `mygramdb-client` 1.8.0、Python の `mygramdb-client` 1.7.0、`go-mygram-client` v0.8.0 から利用できます。サーバー側の動作は[クエリガイド](/ja/docs/queries)を参照してください。
+
+::: code-group
+
+```ts [Node.js]
+const live = await client.search('articles', '', {
+  queryMode: 'matchAll',
+  filters: [{ column: 'deleted_at', op: 'IS NULL' }],
+  sortColumn: 'created_at',
+  limit: 20
+})
+
+const unpublished = await client.count('articles', '', {
+  queryMode: 'matchAll',
+  filters: { published_at: { op: 'IS NULL' } }
+})
+```
+
+```python [Python]
+from mygramdb_client import (
+    CountOptions,
+    FilterCondition,
+    FilterOp,
+    QueryMode,
+    SearchOptions,
+)
+
+live = await client.search(
+    'articles',
+    '',
+    SearchOptions(
+        query_mode=QueryMode.MATCH_ALL,
+        filter_conditions=[FilterCondition('deleted_at', op=FilterOp.IS_NULL)],
+        sort_column='created_at',
+        limit=20,
+    ),
+)
+
+unpublished = await client.count(
+    'articles',
+    '',
+    CountOptions(
+        query_mode=QueryMode.MATCH_ALL,
+        filter_conditions=[FilterCondition('published_at', op=FilterOp.IS_NULL)],
+    ),
+)
+```
+
+```go [Go]
+live, _ := client.Search("articles", "", mygram.SearchOptions{
+	QueryMode: mygram.QueryMatchAll,
+	FilterConditions: []mygram.FilterCondition{
+		{Key: "deleted_at", Op: mygram.FilterIsNull},
+	},
+	SortColumn: "created_at",
+	Limit:      20,
+})
+fmt.Println(live.TotalCount)
+
+unpublished, _ := client.Count("articles", "", mygram.CountOptions{
+	QueryMode: mygram.QueryMatchAll,
+	FilterConditions: []mygram.FilterCondition{
+		{Key: "published_at", Op: mygram.FilterIsNull},
+	},
+})
+fmt.Println(unpublished.Count)
+```
+
+:::
+
+match-all モードではクエリを空文字列にする必要があり、`AND` 条件は引き続き検索語として扱われます。このモードでは検索語が必要なハイライト、あいまい検索、`_score` によるソートを、クライアントが送信前に拒否します。match-all モード以外でも、空または Unicode の空白だけのクエリは拒否されます。v1.14.0 のサーバーはそのようなクエリに全行を返すためです。
+
+サーバーが ready でない理由は、`INFO` の readiness reason（v1.13.0 以降）で確認できます。同じリリースで、`readinessReason`（Node.js）、`readiness_reason`（Python）、`ServerInfo.ReadinessReason`（Go）として取得できます。
+
+Node.js 1.8.0 では、`query` を指定した `facet()` も修正されています。これまではサーバーに存在しない `QUERY` キーワードを送信していました。
 
 ## 高度な検索と管理操作
 
