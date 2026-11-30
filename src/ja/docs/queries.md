@@ -86,6 +86,8 @@ OK COUNT 42
 127.0.0.1:11016> SEARCH articles (golang OR python) AND tutorial NOT beginner
 ```
 
+括弧がない場合は `NOT`、`AND`、`OR` の順に強く結合するため、`a OR b AND c` は `a OR (b AND c)` と解釈されます。[演算子の優先順位](/ja/docs/query-syntax#%E6%BC%94%E7%AE%97%E5%AD%90%E3%81%AE%E5%84%AA%E5%85%88%E9%A0%86%E4%BD%8D)を参照してください。
+
 ## フレーズ検索
 
 引用符で囲むと、語句の並びを保ったフレーズとして検索します。
@@ -113,10 +115,10 @@ OK COUNT 42
 ```
 
 ::: warning フィルタ対象カラムは設定が必要
-`FILTER` で使えるのは、設定ファイルの `tables[*].filters` または `tables[*].required_filters` に定義したカラムです。定義していないカラムは、MySQL に存在していてもエラーにはならず、絞り込みにも働きません。どの行にも保存値がないものとして扱われるため、`=`、大小比較、`IS NOT NULL` は何にも一致せず、`!=` と `IS NULL` はすべての行に一致します。同じカラムを両方に定義できます。`required_filters` は行をインデックスに登録するかどうかを決め、クエリの `FILTER` はリクエストごとに登録済みの行を絞り込みます。
+`FILTER` で使えるのは、`tables[*].filters` または `tables[*].required_filters` に定義したカラムです。定義していないカラムはエラーにならず、演算子によって何にも一致しないか、すべての行に一致します。[フィルタカラムの型](/ja/docs/query-syntax#%E3%83%95%E3%82%A3%E3%83%AB%E3%82%BF%E3%82%AB%E3%83%A9%E3%83%A0%E3%81%AE%E5%9E%8B)を参照してください。
 :::
 
-クエリの日時は数値で指定します。`date`、`datetime`、`timestamp` は Unix エポック秒です（`1704067200` は UTC の 2024-01-01 00:00:00）。`time` は符号付きの秒数で、負値や 24時間を超える値も使えます。`required_filters` で使う ISO 8601 などの文字列は、クエリの `FILTER` にそのまま指定しないでください。
+クエリの日時は数値で指定します。`date`、`datetime`、`timestamp` は Unix エポック秒、`time` は符号付きの秒数です。`required_filters` で使う ISO 8601 の文字列はここでは使えません。
 
 複数のフィルタは AND 条件になります。
 
@@ -126,7 +128,7 @@ OK COUNT 42
 
 ### フィルタ演算子
 
-`FILTER` では `=`、`!=` / `<>`、`>`、`>=`、`<`、`<=` を使えます。それぞれに英字の別名（`EQ`、`NE`、`GT`、`GTE`、`LT`、`LTE`）があります。さらに、値を取らない `IS NULL` と `IS NOT NULL` も使えます。`c = NULL` はカラムを文字列 `NULL` と比較するため、値がないことを調べるには `IS NULL` を使ってください。一覧は[サポートされる演算子](/ja/docs/query-syntax#%E3%82%B5%E3%83%9B%E3%82%9A%E3%83%BC%E3%83%88%E3%81%95%E3%82%8C%E3%82%8B%E6%BC%94%E7%AE%97%E5%AD%90)を参照してください。
+`FILTER` では `=`、`!=` / `<>`、`>`、`>=`、`<`、`<=`、`IS NULL`、`IS NOT NULL` を使えます。値がないことを調べるには `IS NULL` を使ってください。`c = NULL` は文字列 `NULL` との比較になります。別名と型ごとの動作は[サポートされる演算子](/ja/docs/query-syntax#%E3%82%B5%E3%83%9B%E3%82%9A%E3%83%BC%E3%83%88%E3%81%95%E3%82%8C%E3%82%8B%E6%BC%94%E7%AE%97%E5%AD%90)を参照してください。
 
 ## ソート
 
@@ -155,7 +157,7 @@ OK COUNT 42
 127.0.0.1:11016> SEARCH articles "machine learning" SORT _score DESC LIMIT 10
 ```
 
-BM25 は、クエリ時に語句頻度（TF）と逆文書頻度（IDF）を計算します。`bm25.k1`（デフォルト `1.2`）と `bm25.b`（デフォルト `0.75`）で調整できます。`SORT _score` には検索語と `bm25.enable: true` が必要です。詳細は [BM25 関連度スコアリング](/ja/docs/query-syntax#bm25-%E9%96%A2%E9%80%A3%E5%BA%A6%E3%82%B9%E3%82%B3%E3%82%A2%E3%83%AA%E3%83%B3%E3%82%AF%E3%82%99-sort-score)を参照してください。
+`SORT _score` には検索語と `bm25.enable: true` が必要です。スコア計算のパラメータは [BM25 関連度スコアリング](/ja/docs/query-syntax#bm25-%E9%96%A2%E9%80%A3%E5%BA%A6%E3%82%B9%E3%82%B3%E3%82%A2%E3%83%AA%E3%83%B3%E3%82%AF%E3%82%99-sort-score)を参照してください。
 
 ## ハイライト
 
@@ -167,7 +169,7 @@ BM25 は、クエリ時に語句頻度（TF）と逆文書頻度（IDF）を計�
 127.0.0.1:11016> SEARCH articles "database" HIGHLIGHT SNIPPET_LEN 200 MAX_FRAGMENTS 5 LIMIT 10
 ```
 
-タグのデフォルトは `<em>` と `</em>` です。`SNIPPET_LEN`（デフォルト 100）は 1 フラグメントあたりの最大コードポイント数、`MAX_FRAGMENTS`（デフォルト 3）は省略記号で連結する最大フラグメント数です。指定できる範囲は[ハイライト](/ja/docs/query-syntax#%E3%83%8F%E3%82%A4%E3%83%A9%E3%82%A4%E3%83%88-highlight)を参照してください。スニペットは、`memory.verify_text` が `"off"` の場合もサーバーが保持する正規化済みテキストから作られます。
+タグのデフォルトは `<em>` と `</em>` です。`SNIPPET_LEN` はフラグメントの長さ、`MAX_FRAGMENTS` はフラグメント数の上限です。デフォルト値と範囲は[ハイライト](/ja/docs/query-syntax#%E3%83%8F%E3%82%A4%E3%83%A9%E3%82%A4%E3%83%88-highlight)を参照してください。
 
 ## あいまい検索
 
@@ -178,7 +180,7 @@ Levenshtein 編集距離の範囲内にある語句にマッチします。
 127.0.0.1:11016> SEARCH articles "databse" FUZZY 2 LIMIT 10
 ```
 
-距離 `1`（デフォルト）は 1 回の編集（挿入、削除、置換）以内、`2` は 2 回の編集以内でマッチします。`FUZZY` は、同じクエリから `FUZZY` を外した検索結果もすべて含み、編集距離に一致する追加結果が加わることがあります。詳細は[あいまい検索](/ja/docs/query-syntax#%E3%81%82%E3%81%84%E3%81%BE%E3%81%84%E6%A4%9C%E7%B4%A2-fuzzy)を参照してください。
+距離 `1`（デフォルト）は 1回の挿入・削除・置換、`2` は 2回までを許容します。結果には、同じクエリから `FUZZY` を外した場合の結果が必ず含まれます。詳細は[あいまい検索](/ja/docs/query-syntax#%E3%81%82%E3%81%84%E3%81%BE%E3%81%84%E6%A4%9C%E7%B4%A2-fuzzy)を参照してください。
 
 ## FACET 集計
 
@@ -230,7 +232,7 @@ ID を返さず、件数だけを取得します。
 OK COUNT 42
 ```
 
-検索語は省略できます。`COUNT articles FILTER status = 1` は、フィルタを通過したインデックス済みのすべての行を数えます。
+検索語は省略できます。`COUNT articles FILTER status = 1` は、フィルタを通過したインデックス済みのすべての行を数えます。`COUNT` が受け付ける句は `AND`、`NOT`、`FILTER` だけです。[COUNT コマンド](/ja/docs/protocol#count-%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%88%E3%82%99)を参照してください。
 
 ## 実用例
 
@@ -288,26 +290,14 @@ curl -X POST http://localhost:8080/tables/articles/search \
 
 2つ以上の DB を設定している場合は `/tables/app_db.articles/...` のように指定します。`SET`、`SHOW VARIABLES`、`SYNC`、`DUMP` などの管理系コマンドは TCP/CLI 専用です。
 
-## 演算子の優先順位
-
-括弧がない場合は `NOT`、`AND`、`OR` の順に強く結合します。たとえば `a OR b AND c` は `a OR (b AND c)` と解釈されます。意図を明確にするため、括弧を使ってください。そのほかの例は[演算子の優先順位](/ja/docs/query-syntax#%E6%BC%94%E7%AE%97%E5%AD%90%E3%81%AE%E5%84%AA%E5%85%88%E9%A0%86%E4%BD%8D)を参照してください。
-
 ## パフォーマンスのヒント
 
-1. **LIMIT を使用** - 高速な部分ソートが有効
-2. **具体的なフィルタを追加** - 結果セットを早期に削減
-3. **OR より AND を優先** - AND クエリは通常高速
-4. **フィルタカラムをインデックス** - 頻繁にフィルタするカラムを設定に追加
-
-詳しくはリファレンスの[パフォーマンスのヒント](/ja/docs/query-syntax#%E3%83%8F%E3%82%9A%E3%83%95%E3%82%A9%E3%83%BC%E3%83%9E%E3%83%B3%E3%82%B9%E3%81%AE%E3%83%92%E3%83%B3%E3%83%88)を参照してください。
+`LIMIT` は小さく保ち、設定済みカラムの `FILTER` で絞り込み、`OR` より `AND` を使ってください。理由とそのほかのヒントは[パフォーマンスのヒント](/ja/docs/query-syntax#%E3%83%8F%E3%82%9A%E3%83%95%E3%82%A9%E3%83%BC%E3%83%9E%E3%83%B3%E3%82%B9%E3%81%AE%E3%83%92%E3%83%B3%E3%83%88)を参照してください。
 
 ## 次のステップ
 
+- [クエリ構文リファレンス](/ja/docs/query-syntax) - 文法、制限、エラーメッセージの全体
 - [設定](/ja/docs/configuration) - フィルタカラムの設定
-- [クイックスタート](/ja/docs/getting-started) - 入門ガイド
-
-## 詳細ドキュメント
-
-- [クエリ構文リファレンス（詳細）](/ja/docs/query-syntax)
 - [HTTP API](/ja/docs/http-api)
 - [プロトコルリファレンス](/ja/docs/protocol)
+- [クイックスタート](/ja/docs/getting-started) - 入門ガイド

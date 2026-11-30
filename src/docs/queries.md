@@ -86,6 +86,8 @@ A leading `NOT` is also accepted, but it produces a wide candidate set. Combine 
 127.0.0.1:11016> SEARCH articles (golang OR python) AND tutorial NOT beginner
 ```
 
+Without parentheses, `NOT` binds tightest, then `AND`, then `OR`, so `a OR b AND c` means `a OR (b AND c)`. See [Operator Precedence](/docs/query-syntax#operator-precedence).
+
 ## Phrase Search
 
 Use quotes for exact phrases:
@@ -113,10 +115,10 @@ Filter by column values:
 ```
 
 ::: warning Filter columns must be configured
-`FILTER` works on columns declared under `tables[*].filters` or `tables[*].required_filters` in the config file. A column that exists in MySQL but is not declared is not rejected, and it is not filtered either: it has no stored value in any row, so `=`, the ordering operators, and `IS NOT NULL` match nothing, while `!=` and `IS NULL` match every row. The same column may be declared in both lists: `required_filters` controls whether a row enters the index, and query-time `FILTER` narrows the indexed rows for each request.
+`FILTER` works on columns declared under `tables[*].filters` or `tables[*].required_filters`. An undeclared column is not an error: it silently matches nothing or everything depending on the operator. See [Filter Column Types](/docs/query-syntax#filter-column-types).
 :::
 
-Temporal values in a query are numbers. `date`, `datetime`, and `timestamp` columns take Unix epoch seconds (`1704067200` is 2024-01-01 00:00:00 UTC). `time` columns take signed seconds, including negative values and values beyond 24 hours. Do not copy `required_filters` values such as ISO 8601 strings into a query `FILTER`.
+Dates and times are numbers in a query: Unix epoch seconds for `date`, `datetime`, and `timestamp`, signed seconds for `time`. ISO 8601 strings from `required_filters` do not work here.
 
 Multiple filters (AND logic):
 
@@ -126,7 +128,7 @@ Multiple filters (AND logic):
 
 ### Filter Operators
 
-`FILTER` supports `=`, `!=` / `<>`, `>`, `>=`, `<`, and `<=`, each with a word alias (`EQ`, `NE`, `GT`, `GTE`, `LT`, `LTE`), plus `IS NULL` and `IS NOT NULL`, which take no value. `c = NULL` compares with the string `NULL`; use `IS NULL` to test for a missing value. See [Supported Operators](/docs/query-syntax#supported-operators) for the table.
+`FILTER` takes `=`, `!=` / `<>`, `>`, `>=`, `<`, `<=`, `IS NULL`, and `IS NOT NULL`. To test for a missing value, write `IS NULL`; `c = NULL` compares with the string `NULL`. Aliases and per-type behavior are in [Supported Operators](/docs/query-syntax#supported-operators).
 
 ## Sorting
 
@@ -155,7 +157,7 @@ Sort by BM25 relevance score using the reserved `_score` column:
 127.0.0.1:11016> SEARCH articles "machine learning" SORT _score DESC LIMIT 10
 ```
 
-BM25 computes term frequency (TF) and inverse document frequency (IDF) at query time. Tune it with `bm25.k1` (default `1.2`) and `bm25.b` (default `0.75`). `SORT _score` requires search text and `bm25.enable: true`. See [BM25 Relevance Scoring](/docs/query-syntax#bm25-relevance-scoring-sort-score).
+`SORT _score` requires search text and `bm25.enable: true`. Scoring parameters are in [BM25 Relevance Scoring](/docs/query-syntax#bm25-relevance-scoring-sort-score).
 
 ## Highlighting
 
@@ -167,7 +169,7 @@ Return text snippets with matched terms wrapped in tags:
 127.0.0.1:11016> SEARCH articles "database" HIGHLIGHT SNIPPET_LEN 200 MAX_FRAGMENTS 5 LIMIT 10
 ```
 
-The tags default to `<em>` and `</em>`. `SNIPPET_LEN` (default 100) is the maximum number of code points per fragment, and `MAX_FRAGMENTS` (default 3) is the maximum number of fragments joined with an ellipsis. See [Highlighting](/docs/query-syntax#highlighting-highlight) for ranges. The snippets are built from normalized text that the server retains, even when `memory.verify_text` is `"off"`.
+The tags default to `<em>` and `</em>`. `SNIPPET_LEN` caps each fragment's length and `MAX_FRAGMENTS` caps the fragment count; defaults and ranges are in [Highlighting](/docs/query-syntax#highlighting-highlight).
 
 ## Fuzzy Search
 
@@ -178,7 +180,7 @@ Match terms within a Levenshtein edit distance:
 127.0.0.1:11016> SEARCH articles "databse" FUZZY 2 LIMIT 10
 ```
 
-Distance `1` (default) matches terms within one edit (insertion, deletion, or substitution); `2` allows two edits. `FUZZY` also returns every document that the same query returns without it, and may add edit-distance matches. See [Fuzzy Search](/docs/query-syntax#fuzzy-search-fuzzy).
+Distance `1` (default) allows one insertion, deletion, or substitution; `2` allows two. The result always includes what the same query returns without `FUZZY`. See [Fuzzy Search](/docs/query-syntax#fuzzy-search-fuzzy).
 
 ## FACET Aggregation
 
@@ -230,7 +232,7 @@ Get count without IDs:
 OK COUNT 42
 ```
 
-The search text is optional, so `COUNT articles FILTER status = 1` counts every indexed row that passes the filter.
+The search text is optional, so `COUNT articles FILTER status = 1` counts every indexed row that passes the filter. `COUNT` accepts only `AND`, `NOT`, and `FILTER`; see the [COUNT command](/docs/protocol#count-command).
 
 ## Complete Examples
 
@@ -288,26 +290,14 @@ curl -X POST http://localhost:8080/tables/articles/search \
 
 With two or more configured databases, use `/tables/app_db.articles/...`. Admin commands such as `SET`, `SHOW VARIABLES`, `SYNC`, and `DUMP` remain TCP/CLI-only.
 
-## Operator Precedence
-
-Without parentheses, `NOT` binds tightest, then `AND`, then `OR`. For example, `a OR b AND c` is parsed as `a OR (b AND c)`. Use parentheses to state your intent. More cases are in [Operator Precedence](/docs/query-syntax#operator-precedence).
-
 ## Performance Tips
 
-1. **Use LIMIT** - Enables faster partial sorting
-2. **Add specific filters** - Reduces result set early
-3. **Use AND over OR** - AND queries are typically faster
-4. **Index filter columns** - Configure frequently filtered columns in config
-
-See [Performance Tips](/docs/query-syntax#performance-tips) in the reference for details.
+Keep `LIMIT` small, narrow with `FILTER` on configured columns, and prefer `AND` to `OR`. The reasons and more tips are in [Performance Tips](/docs/query-syntax#performance-tips).
 
 ## Next Steps
 
+- [Query Syntax Reference](/docs/query-syntax) - Full grammar, limits, and error messages
 - [Configuration](/docs/configuration) - Configure filter columns
-- [Getting Started](/docs/getting-started) - Quick start guide
-
-## Detailed Documentation
-
-- [Full Query Syntax Reference](/docs/query-syntax)
 - [HTTP API](/docs/http-api)
 - [Protocol Reference](/docs/protocol)
+- [Getting Started](/docs/getting-started) - Quick start guide
