@@ -53,19 +53,19 @@ make docker-ci-check
 
 ### 2. 個別ステップの実行
 
-```bash
-# ビルドのみ
-make docker-build-linux
+各ターゲットは、作業コピーを `/workspace` にマウントした `mygramdb-dev:latest` イメージ内で実行されます。`docker-clean-linux` 以外は、先にイメージをビルドします。
 
-# テストのみ
-make docker-test-linux
-
-# リントのみ
-make docker-lint-linux
-
-# フォーマットチェックのみ
-make docker-format-check-linux
-```
+| コマンド | 内容 | 実行するタイミング |
+|---------|------|------------------|
+| `make docker-ci-check` | `docker-format-check-linux`、`docker-build-linux`、`docker-lint-linux`、`docker-test-linux` を順に実行する | push の前 |
+| `make docker-build-linux` | テスト、カバレッジ、ICU、MySQL を有効にした Debug ビルドを `build/` に作る | Linux でコンパイルできるかの確認 |
+| `make docker-test-linux` | ビルドしたあと、`SLOW` と `LOAD` を除く CTest を実行する | テスト対象のコードを変更した後 |
+| `make docker-lint-linux` | ビルドしたあと、ツリー全体に clang-tidy を実行する | push の前 |
+| `make docker-lint-diff-linux` | ビルドしたあと、`main` と差分のあるファイルに clang-tidy を実行する | 作業中の簡易リント |
+| `make docker-format-check-linux` | clang-format をドライランで実行する | コミットの前 |
+| `make docker-dev-shell` | コンテナ内で対話的な bash シェルを開く | 失敗を手で再現するとき |
+| `make docker-clean-linux` | コンテナ内から `build/` を削除する | 権限エラーが出たときや、キャッシュが古いとき |
+| `make docker-dev-build` | `support/dev/Dockerfile` から `mygramdb-dev:latest` イメージをビルドする | 直接実行する場面は少ない。他のターゲットが実行する |
 
 ### 3. 対話的開発シェル
 
@@ -79,35 +79,31 @@ Linux コンテナ内で対話的な bash シェルが起動し、コマンド�
 # コンテナ内で
 make build
 make test
-make lint
+bash support/dev/run-clang-tidy.sh
 ./build/bin/mygramdb --help
 ```
+
+ここで `make lint` を使わないのは、先に `make format` が実行され、E2E の Python コードを `ruff` で整形しようとするためです。イメージには `ruff` が入っていません。
 
 ## 仕組み
 
 ### Docker イメージ: `support/dev/Dockerfile`
 
-`support/dev/Dockerfile` は、次のローカル Linux 開発環境を作成します。
+`support/dev/Dockerfile` は、次のローカル Linux 開発環境を作成します。現在の GitHub ホストランナーの構成ではありません。CI の OS とビルド設定は[ワークフロー](https://github.com/libraz/mygram-db/blob/main/.github/workflows/ci.yml)を参照してください。
 
-- **ベース**: Ubuntu 26.04
-- **コンパイラ**: GCC（`CC="ccache gcc"`、`CXX="ccache g++"`）
-- **ツール**: clang-format-18, clang-tidy-18, ccache
-- **依存関係**: libmysqlclient-dev, libicu-dev など
+| コンポーネント | 内容 |
+|--------------|------|
+| OS | Ubuntu 26.04 |
+| コンパイラ | GCC（ccache 経由。`CC="ccache gcc"`、`CXX="ccache g++"`） |
+| CMake | apt から最新版 |
+| clang-format、clang-tidy | 18 |
+| MySQL クライアント | `libmysqlclient-dev` |
+| ICU | `libicu-dev` |
+| Readline | `libreadline-dev` |
+| LZ4 | `liblz4-dev` |
+| カバレッジ | `lcov` |
 
-### Makefile ターゲット
-
-Makefile には、次の Linux 開発用ターゲットがあります。
-
-| ターゲット | 説明 |
-|-----------|------|
-| `docker-dev-build` | Linux Docker イメージのビルド（他のターゲットから自動実行） |
-| `docker-dev-shell` | Linux コンテナでの対話的シェル |
-| `docker-build-linux` | Linux でプロジェクトをビルド |
-| `docker-test-linux` | Linux でテストを実行 |
-| `docker-lint-linux` | Linux で clang-tidy を実行 |
-| `docker-format-check-linux` | Linux でフォーマットをチェック |
-| `docker-clean-linux` | Linux でビルドディレクトリをクリーン |
-| `docker-ci-check` | ローカルのフォーマット、ビルド、リント、デフォルトのテストを実行 |
+イメージは GCC でビルドします。Clang 18 は clang-format と clang-tidy のためだけにインストールしています。
 
 ## 推奨ワークフロー
 
@@ -140,11 +136,11 @@ make docker-dev-shell
 # コンテナ内のリポジトリルートから実行
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON -DENABLE_COVERAGE=ON -DUSE_ICU=ON -DUSE_MYSQL=ON
 cmake --build build -j$(nproc)
-make lint
+bash support/dev/run-clang-tidy.sh
 exit
 ```
 
-CI の失敗を再現する際は、失敗したジョブのビルド設定に合わせてください。上記は開発用コンテナの設定です。
+CI の失敗を再現する際は、失敗したジョブのビルド設定に合わせてください。上記のフラグは開発用コンテナの設定で、それぞれ[ビルドオプション](/ja/docs/development#%E3%83%92%E3%82%99%E3%83%AB%E3%83%88%E3%82%99%E3%82%AA%E3%83%95%E3%82%9A%E3%82%B7%E3%83%A7%E3%83%B3)で説明しています。
 
 ## パフォーマンスのヒント
 
@@ -224,28 +220,9 @@ docker system prune -a
 make docker-dev-shell
 ccache --show-stats
 
-# 必要に応じてccacheサイズを増やす（コンテナ内）
+# 必要に応じてccacheサイズを増やす（コンテナ内。イメージの設定は 500M）
 ccache --set-config=max_size=1G
 ```
-
-## CI 環境の詳細
-
-以下は `support/dev/Dockerfile` の構成で、現在の GitHub ホストランナーの構成ではありません。CI の OS とビルド設定は[ワークフロー](https://github.com/libraz/mygram-db/blob/main/.github/workflows/ci.yml)を参照してください。
-
-| コンポーネント | バージョン |
-|--------------|----------|
-| OS | Ubuntu 26.04 |
-| コンパイラ | GCC |
-| CMake | apt から最新版 |
-| clang-format | 18 |
-| clang-tidy | 18 |
-| MySQL Client | libmysqlclient-dev |
-| ICU | libicu-dev |
-| Readline | libreadline-dev |
-| カバレッジ | lcov |
-| キャッシュ | ccache |
-
-イメージは GCC でビルドします。Clang 18 は clang-format と clang-tidy のためだけにインストールしています。
 
 ## Git Hooks との連携
 
@@ -270,6 +247,8 @@ chmod +x .git/hooks/pre-push
 
 ### カスタム CMake オプション
 
+[ビルドオプション](/ja/docs/development#%E3%83%92%E3%82%99%E3%83%AB%E3%83%88%E3%82%99%E3%82%AA%E3%83%95%E3%82%9A%E3%82%B7%E3%83%A7%E3%83%B3)のフラグはどれも指定できます。次の例はサニタイザー付きのビルドです。
+
 ```bash
 # 異なるオプションでビルド
 docker run --rm -v "$PWD:/workspace" -w /workspace mygramdb-dev:latest \
@@ -293,6 +272,8 @@ cd build
 make coverage
 # coverage/html/index.htmlを表示
 ```
+
+`make coverage` は `SLOW` と `LOAD` のテストを除外し、`make coverage-full` はそれらも含めます。どちらも `ENABLE_COVERAGE=ON` でビルドしておく必要があり、`docker-build-linux` はこれを設定します。
 
 ## 比較: macOS と Linux のテスト
 

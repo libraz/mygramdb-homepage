@@ -17,11 +17,11 @@ This page is for developers building MygramDB itself or changing its C++ code. I
 
 ## Prerequisites
 
-Before starting development, install the required tools.
+Before starting development, install the required tools. Pick the tab for your platform; the Docker tab needs no host toolchain because the image carries it.
 
-### macOS
+::: code-group
 
-```bash
+```bash [macOS]
 # Install Homebrew (if not already installed)
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 
@@ -38,9 +38,7 @@ ln -sf "$(brew --prefix llvm@18)/bin/clang-tidy" "$(brew --prefix)/bin/clang-tid
 ln -sf "$(brew --prefix llvm@18)/bin/clangd" "$(brew --prefix)/bin/clangd"
 ```
 
-### Linux (Ubuntu/Debian)
-
-```bash
+```bash [Ubuntu 26.04]
 # Update package list
 sudo apt-get update
 
@@ -60,6 +58,15 @@ sudo apt-get install -y clang-format-18 clang-tidy-18
 # Put the LLVM 18 tools first on PATH (add this line to your shell profile)
 export PATH=/usr/lib/llvm-18/bin:$PATH
 ```
+
+```bash [Docker]
+# Build the Linux development image (Ubuntu 26.04) and open a shell in it
+make docker-dev-shell
+```
+
+:::
+
+The Docker tab covers Linux builds and checks only; see [Linux CI Testing](#linux-ci-testing-macos-developers) for when to use it.
 
 Ubuntu 26.04 carries LLVM 18 (18.1.8) in its own archive, which is what CI installs. `apt.llvm.org` publishes no LLVM 18 build for 26.04. On Ubuntu 22.04 or 24.04, the `llvm.sh` script from `apt.llvm.org` installs it instead:
 
@@ -87,21 +94,47 @@ clangd --version       # Should show 18.x.x (optional, for LSP)
 
 ## Build Project
 
-```bash
-# Build the project (generates compile_commands.json)
-make
+| Command | What it does | When to run it |
+|---------|--------------|----------------|
+| `make` (`make build`) | Configures CMake in `build/` and compiles; writes `build/compile_commands.json` | First build, and after every change |
+| `make setup` | Points `core.hooksPath` at `.githooks`, which checks the formatting of staged C++ files on commit | Once per clone |
+| `make rebuild` | Removes `build/`, then builds | After switching toolchains or when the CMake cache is stale |
+| `make clean` | Removes `build/` | To reclaim disk space or start over |
+| `make run` | Builds, then runs `build/bin/mygramdb` without arguments | Quick manual check |
+| `make install` | Builds and installs under `PREFIX` (default `/usr/local`) | Installing a local build |
+| `make uninstall` | Removes the files `make install` placed under `PREFIX` | Undoing a local install |
 
-# Run tests
-make test
+`build/compile_commands.json` is required for clangd and clang-tidy to work correctly.
 
-# Format code
-make format
+### Build options
 
-# One-time: enable the repository's pre-commit format check
-make setup
-```
+`make` forwards `CMAKE_OPTIONS` to CMake, for example `make CMAKE_OPTIONS="-DUSE_ICU=OFF"`. With plain `cmake`, pass the same `-D` flags directly.
 
-After building, `compile_commands.json` will be generated in the `build/` directory. This file is required for clangd and clang-tidy to work correctly.
+| Option | Default | Effect |
+|--------|---------|--------|
+| `CMAKE_BUILD_TYPE` | empty | `Debug` compiles with `-g -O0 -fno-omit-frame-pointer`; `Release` with `-O3 -DNDEBUG` |
+| `BUILD_TESTS` | `ON` | Builds the test suite and registers it with CTest |
+| `USE_ICU` | `ON` | Uses ICU for Unicode normalization. Configure fails if ICU is missing; `OFF` gives an ASCII-only development build |
+| `USE_MYSQL` | `ON` | Builds with the MySQL client library. Configure fails if it is missing; `OFF` builds without MySQL support |
+| `ENABLE_COVERAGE` | `OFF` | Adds `--coverage -O0 -g`, and the `coverage`, `coverage-full`, and `coverage-clean` targets when `lcov` and `genhtml` are installed |
+| `ENABLE_ASAN` | `OFF` | Enables AddressSanitizer |
+| `ENABLE_TSAN` | `OFF` | Enables ThreadSanitizer |
+| `ENABLE_UBSAN` | `OFF` | Enables UndefinedBehaviorSanitizer; undefined behavior aborts the run |
+| `BUILD_FUZZERS` | `OFF` | Builds the fuzz harness `binary_input_fuzz`, which is not a CTest target. The whole build is instrumented |
+| `FUZZER_ENGINE` | `standalone` | With `BUILD_FUZZERS=ON`, `standalone` runs a fixed number of random iterations and `libfuzzer` builds a coverage-guided binary |
+| `MYGRAMDB_PORTABLE_BUILD` | unset | Compiles for a baseline CPU (`-march=x86-64` or `-march=armv8-a`) instead of `-march=native`. CI and the RPM build set it |
+
+### Make variables
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `PREFIX` | `/usr/local` | Install prefix |
+| `CMAKE_OPTIONS` | empty | Extra flags for the CMake configure step |
+| `CLANG_FORMAT` | `clang-format` | Formatter binary, for example `make CLANG_FORMAT=clang-format-18 format` |
+| `TEST_JOBS` | `4` | Parallel CTest jobs for the `test` targets |
+| `TEST_VERBOSE` | `0` | `1` adds CTest `--verbose` |
+| `TEST_DEBUG` | `0` | `1` adds CTest `--debug` |
+| `MYBINLOG_SOURCE_DIR` | empty | Builds against a local libmybinlog checkout instead of the pinned fetch, for offline builds |
 
 ## VS Code Setup
 
@@ -167,13 +200,15 @@ This project follows the **Google C++ Style Guide** with specific configurations
 - Pointer alignment: Left (`int* ptr`, not `int *ptr`)
 - Braces: Attach style (`if (x) {`)
 
-Run formatting tools:
+Run the formatting and analysis tools:
 
-```bash
-make format        # Auto-format all code
-make format-check  # Check formatting (CI mode - fails if not formatted)
-make lint          # Run clang-tidy static analysis (takes time)
-```
+| Command | What it does | When to run it |
+|---------|--------------|----------------|
+| `make format` | Rewrites `src/` and `tests/` C++ files with clang-format, then runs `ruff` on the E2E Python code (needs `ruff` via rye or on `PATH`) | Before every commit |
+| `make format-check` | Runs clang-format in dry-run mode and fails on any difference, without changing files | CI-style check that leaves files untouched |
+| `make lint` | Runs `make format` and a build, then clang-tidy over the whole tree (slow) | Before opening a pull request |
+| `make lint-diff` | Same, but clang-tidy checks only changed files | Quick check while iterating |
+| `make lint-diff-main` | Same, but checks the files that differ from `main` | Before pushing a branch |
 
 ### Naming Conventions
 
@@ -226,29 +261,30 @@ snprintf(buf, sizeof(buf), "%d",
 
 ## Running Tests
 
-The default target excludes tests labelled `SLOW` and `LOAD`.
+Every test target builds first. CTest labels split the suite: `make test` skips `SLOW` and `LOAD`.
 
-```bash
-# Default unit and integration suite
-make test
-
-# Include SLOW and LOAD tests
-make test-all
-
-# Opt-in tests that start Docker-backed MySQL
-make test-mysql
-make test-large-dump
-```
+| Command | What it does | When to run it |
+|---------|--------------|----------------|
+| `make test` | Unit and integration tests without `SLOW` and `LOAD` | Default check after a change |
+| `make test-fast` | Same selection as `make test`, without the `TEST_VERBOSE` and `TEST_DEBUG` switches | Fast feedback loop |
+| `make test-slow` | Only `SLOW` tests (concurrency and thread-safety, a couple of minutes) | After changing locking or threading code |
+| `make test-load` | Only `LOAD` tests (load, stress, benchmark; roughly 5 to 10 minutes) | Before a release or a performance change |
+| `make test-all` | Every CTest label | Before pushing |
+| `make test-full` | `make test-all` with `TEST_JOBS` set to the CPU count | When the machine is otherwise idle |
+| `make test-sequential` | `make test` with `TEST_JOBS=1` | Diagnosing order-dependent failures |
+| `make test-verbose` | `make test` with `TEST_VERBOSE=1` | Reading full test output |
+| `make test-mysql` | Starts the E2E MySQL container with Docker, runs a fixed set of MySQL-backed integration tests, then removes the container | After changing replication, initial load, or dump code |
+| `make test-large-dump` | Runs the large dump restore staging-budget test (`ENABLE_LARGE_DUMP_TESTS=1`); does not use Docker | After changing dump restore |
 
 ### End-to-end suites
 
-```bash
-# Default MySQL 8.4 suite
-make e2e-test
-
-# MySQL 8.4, 9.7, and the current Innovation release; MariaDB 10.11/11.4/11.8/12.3
-make e2e-matrix
-```
+| Command | What it does | When to run it |
+|---------|--------------|----------------|
+| `make e2e-test` | Full E2E suite against MySQL 8.4 (needs Docker) | Before pushing changes that touch replication or the server |
+| `make e2e-test-smoke` | Only tests marked `smoke` | Quick end-to-end check |
+| `make e2e-test-load` | Only tests marked `load` | Load behavior against a real database |
+| `make e2e-matrix` | MySQL 8.4, 9.7, and the current Innovation release; MariaDB 10.11, 11.4, 11.8, and 12.3 | Before a release, or when a change depends on database flavor |
+| `make e2e-test-cleanup` | Removes the E2E containers and volumes | After an interrupted run |
 
 See the [E2E test README](https://github.com/libraz/mygram-db/tree/develop/e2e)
 for marker selection and the focused MariaDB replication runner.
@@ -256,7 +292,7 @@ for marker selection and the focused MariaDB replication runner.
 ### Local sanitizers and fuzzing
 
 Sanitizer builds are explicit local checks; the repository's sanitizer workflow runs
-only when triggered manually. The fuzz harness is neither a CI gate nor a CTest target.
+only when triggered manually. The fuzz harness is neither a CI gate nor a CTest target. The flags are described in [Build options](#build-options).
 
 ```bash
 # Replace ENABLE_ASAN with ENABLE_TSAN or ENABLE_UBSAN as needed.
@@ -278,13 +314,10 @@ cmake --build build-libfuzzer --target binary_input_fuzz -j
 
 ### Specification checks
 
-```bash
-# Verify that every source citation under spec/ still resolves
-make spec-check
-
-# Regenerate spec/surface.snapshot.txt from the built server (mygramdb --print-surface)
-make surface-snapshot
-```
+| Command | What it does | When to run it |
+|---------|--------------|----------------|
+| `make spec-check` | Verifies that every source citation under `spec/` still resolves | After moving or renaming code that `spec/` cites |
+| `make surface-snapshot` | Builds, then regenerates `spec/surface.snapshot.txt` from `mygramdb --print-surface` | After changing a command, option, or other external surface |
 
 Review the diff of `spec/surface.snapshot.txt` before committing it.
 
@@ -298,15 +331,20 @@ Review the diff of `spec/surface.snapshot.txt` before committing it.
 
 **Solution:** Install clang-tidy version 18:
 
-```bash
-# macOS
+::: code-group
+
+```bash [macOS]
 brew install llvm@18
 ln -sf "$(brew --prefix llvm@18)/bin/clang-tidy" "$(brew --prefix)/bin/clang-tidy"
+```
 
-# Linux (Ubuntu 26.04; on 22.04/24.04 install LLVM 18 with llvm.sh first, see Prerequisites)
+```bash [Ubuntu 26.04]
+# On 22.04/24.04 install LLVM 18 with llvm.sh first, see Prerequisites
 sudo apt-get install -y clang-tidy-18
 export PATH=/usr/lib/llvm-18/bin:$PATH
 ```
+
+:::
 
 ### "Many errors in VS Code after opening project"
 
@@ -319,15 +357,20 @@ export PATH=/usr/lib/llvm-18/bin:$PATH
 
 **Solution:** Install clang-format version 18:
 
-```bash
-# macOS
+::: code-group
+
+```bash [macOS]
 brew install llvm@18
 ln -sf "$(brew --prefix llvm@18)/bin/clang-format" "$(brew --prefix)/bin/clang-format"
+```
 
-# Linux (Ubuntu 26.04; on 22.04/24.04 install LLVM 18 with llvm.sh first, see Prerequisites)
+```bash [Ubuntu 26.04]
+# On 22.04/24.04 install LLVM 18 with llvm.sh first, see Prerequisites
 sudo apt-get install -y clang-format-18
 export PATH=/usr/lib/llvm-18/bin:$PATH
 ```
+
+:::
 
 Verify the version:
 
@@ -367,10 +410,4 @@ When implementing features or making changes, prioritize in this order:
 
 ## Linux CI Testing (macOS Developers)
 
-Use the Docker development environment to check Linux-specific headers and compiler behavior. It uses Ubuntu 26.04; GitHub Actions uses `ubuntu-latest` and different build options. Run Docker checks in a separate working copy so they do not reuse the native `build/` cache.
-
-```bash
-make docker-ci-check
-```
-
-This runs formatting, build, clang-tidy, and the default test tier, excluding `SLOW` and `LOAD`. Use `make test-all` for all CTest tiers and the E2E suites for database integration. See the [CI workflow](https://github.com/libraz/mygram-db/blob/main/.github/workflows/ci.yml) for the actual CI configuration and the [Linux Testing Guide](/docs/linux-testing) for working-copy isolation and individual commands.
+Before pushing from macOS, run `make docker-ci-check` in a separate working copy. It checks formatting, build, clang-tidy, and the default test tier in an Ubuntu 26.04 container. The [Linux Testing Guide](/docs/linux-testing) covers working-copy isolation, the individual `docker-*` targets, and what the container does not reproduce; the actual CI configuration is in the [CI workflow](https://github.com/libraz/mygram-db/blob/main/.github/workflows/ci.yml).

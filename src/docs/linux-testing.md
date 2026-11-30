@@ -51,19 +51,19 @@ For all CTest tiers, run `make test-all` inside the Linux shell. Database-backed
 
 ### 2. Run Individual Steps
 
-```bash
-# Build only
-make docker-build-linux
+The targets run in the `mygramdb-dev:latest` image with the working copy mounted at `/workspace`. All but `docker-clean-linux` build the image first.
 
-# Test only
-make docker-test-linux
-
-# Lint only
-make docker-lint-linux
-
-# Format check only
-make docker-format-check-linux
-```
+| Command | What it does | When to run it |
+|---------|--------------|----------------|
+| `make docker-ci-check` | Runs `docker-format-check-linux`, `docker-build-linux`, `docker-lint-linux`, and `docker-test-linux` in order | Before a push |
+| `make docker-build-linux` | Debug build with tests, coverage, ICU, and MySQL enabled, in `build/` | Checking that the code compiles on Linux |
+| `make docker-test-linux` | Builds, then runs CTest without `SLOW` and `LOAD` | After a change to tested code |
+| `make docker-lint-linux` | Builds, then runs clang-tidy over the whole tree | Before a push |
+| `make docker-lint-diff-linux` | Builds, then runs clang-tidy on files that differ from `main` | Quick lint while iterating |
+| `make docker-format-check-linux` | Runs clang-format in dry-run mode | Before a commit |
+| `make docker-dev-shell` | Opens an interactive bash shell in the container | Reproducing a failure by hand |
+| `make docker-clean-linux` | Deletes `build/` from inside the container | After permission errors or a stale cache |
+| `make docker-dev-build` | Builds the `mygramdb-dev:latest` image from `support/dev/Dockerfile` | Rarely directly; the other targets run it |
 
 ### 3. Interactive Development Shell
 
@@ -77,35 +77,31 @@ This gives you an interactive bash shell inside the Linux container where you ca
 # Inside the container
 make build
 make test
-make lint
+bash support/dev/run-clang-tidy.sh
 ./build/bin/mygramdb --help
 ```
+
+`make lint` is not used here because it first runs `make format`, which also formats the E2E Python code with `ruff`, and the image does not install it.
 
 ## How It Works
 
 ### Docker Image: `support/dev/Dockerfile`
 
-The `support/dev/Dockerfile` provides this local Linux environment:
+The `support/dev/Dockerfile` provides this local Linux environment. It is not the current GitHub-hosted runner; check [the workflow](https://github.com/libraz/mygram-db/blob/main/.github/workflows/ci.yml) for CI's OS and build options.
 
-- **Base**: Ubuntu 26.04
-- **Compiler**: GCC (`CC="ccache gcc"`, `CXX="ccache g++"`)
-- **Tools**: clang-format-18, clang-tidy-18, ccache
-- **Dependencies**: libmysqlclient-dev, libicu-dev, etc.
+| Component | Contents |
+|-----------|----------|
+| OS | Ubuntu 26.04 |
+| Compiler | GCC, through ccache (`CC="ccache gcc"`, `CXX="ccache g++"`) |
+| CMake | Latest from apt |
+| clang-format, clang-tidy | 18 |
+| MySQL client | `libmysqlclient-dev` |
+| ICU | `libicu-dev` |
+| Readline | `libreadline-dev` |
+| LZ4 | `liblz4-dev` |
+| Coverage | `lcov` |
 
-### Makefile Targets
-
-The Makefile provides these Linux development targets:
-
-| Target | Description |
-|--------|-------------|
-| `docker-dev-build` | Build the Linux Docker image (auto-run by other targets) |
-| `docker-dev-shell` | Interactive shell in Linux container |
-| `docker-build-linux` | Build project in Linux (mimics CI) |
-| `docker-test-linux` | Run tests in Linux |
-| `docker-lint-linux` | Run clang-tidy in Linux |
-| `docker-format-check-linux` | Check formatting in Linux |
-| `docker-clean-linux` | Clean build in Linux |
-| `docker-ci-check` | Run local formatting, build, lint, and default-tier tests |
+The image builds with GCC. Clang 18 is installed only for clang-format and clang-tidy.
 
 ## Recommended Workflow
 
@@ -138,11 +134,11 @@ make docker-dev-shell
 # Inside the container, from the repository root
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON -DENABLE_COVERAGE=ON -DUSE_ICU=ON -DUSE_MYSQL=ON
 cmake --build build -j$(nproc)
-make lint
+bash support/dev/run-clang-tidy.sh
 exit
 ```
 
-Match the failing CI job's options when reproducing it; the defaults above are the development container's settings.
+Match the failing CI job's options when reproducing it; the flags above are the development container's settings, and each one is described in [Build options](/docs/development#build-options).
 
 ## Performance Tips
 
@@ -222,28 +218,9 @@ If builds are slow even with caching:
 make docker-dev-shell
 ccache --show-stats
 
-# Increase ccache size if needed (inside container)
+# Increase ccache size if needed (inside container; the image sets 500M)
 ccache --set-config=max_size=1G
 ```
-
-## CI Environment Details
-
-The following describes `support/dev/Dockerfile`, not the current GitHub-hosted runner. Check [the workflow](https://github.com/libraz/mygram-db/blob/main/.github/workflows/ci.yml) for CI's OS and build options:
-
-| Component | Version |
-|-----------|---------|
-| OS | Ubuntu 26.04 |
-| Compiler | GCC |
-| CMake | Latest from apt |
-| clang-format | 18 |
-| clang-tidy | 18 |
-| MySQL Client | libmysqlclient-dev |
-| ICU | libicu-dev |
-| Readline | libreadline-dev |
-| Coverage | lcov |
-| Cache | ccache |
-
-The image builds with GCC. Clang 18 is installed only for clang-format and clang-tidy.
 
 ## Integration with Git Hooks
 
@@ -268,6 +245,8 @@ chmod +x .git/hooks/pre-push
 
 ### Custom CMake Options
 
+Any flag from [Build options](/docs/development#build-options) works here; this example runs the sanitizer build.
+
 ```bash
 # Build with different options
 docker run --rm -v "$PWD:/workspace" -w /workspace mygramdb-dev:latest \
@@ -291,6 +270,8 @@ cd build
 make coverage
 # View coverage/html/index.html
 ```
+
+`make coverage` skips `SLOW` and `LOAD` tests; `make coverage-full` includes them. Both need the build to have `ENABLE_COVERAGE=ON`, which `docker-build-linux` sets.
 
 ## Comparison: macOS vs Linux Testing
 
