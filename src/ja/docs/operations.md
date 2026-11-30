@@ -59,6 +59,8 @@ SET mysql.host = 'mysql-primary-2.example.com'
 
 リスナーは初期ロードより先に開くため、ポートが開いていること、プロセスが動いていること、Docker のヘルスチェック（`/health/live` を確認します）が通っていることは、テーブルにデータがあることを意味しません。トラフィックの判定には `/health/ready`、または `INFO` の `readiness` を使ってください。
 
+<DocDiagram name="readiness-gate" alt="GET /health/live はプロセスが要求を処理している間は常に 200 を返し、Docker のヘルスチェックはこのルートを確認します。そのため、通ってもテーブルにデータがあるとは限りません。/health/ready、/health/detail、INFO は同じ判定を共有します。全テーブルに初期データがあり、DUMP LOAD も SYNC も実行中でなく、レプリケーションが利用可能（無効、接続中、開始中、ダンプまたは SYNC による一時停止）なときだけ ready で 200 を返します。それ以外は not ready で 503 を返し、reason は初期データ不足、DUMP LOAD 実行中、スキーマ非互換、リーダーエラー、SYNC 実行中、レプリケーション停止の順で最初に一致したものです。" />
+
 ```bash
 curl -fsS http://127.0.0.1:8080/health/live
 curl -fsS http://127.0.0.1:8080/health/ready
@@ -72,16 +74,21 @@ data_initialized: true
 readiness: ready
 ```
 
-設定したテーブルのどれかが初期化されていなければ、readiness は false のままです。初期データが揃っていない間、`reason` は次の 4 つのいずれかです。
+ready でないときの `reason` は、次の表を上から順に見て最初に該当した行で決まります。
 
-| reason | 意味 |
-| --- | --- |
-| `Initial load is in progress` | 自動ローダーがテーブルを読み込み中です。 |
-| `Initial load failed and will be retried` | ソースの障害後、ローダーが再試行を待っています。 |
-| `Initial load failed and needs operator action` | ローダーが 1 つ以上のテーブルの読み込みを打ち切りました。原因を直して `SYNC <table>` を実行してください。 |
-| `Initial data has not been loaded` | 自動ロードが動いていません。`SYNC <table>` または `DUMP LOAD` を実行してください。 |
+| 順位 | reason | 意味 |
+| --- | --- | --- |
+| 1 | `Initial load failed and needs operator action` | ローダーが 1 つ以上のテーブルの読み込みを打ち切りました。原因を直して `SYNC <table>` を実行してください。 |
+| 1 | `Initial load failed and will be retried` | ソースの障害後、ローダーが再試行を待っています。 |
+| 1 | `Initial load is in progress` | 自動ローダーがテーブルを読み込み中です。 |
+| 1 | `Initial data has not been loaded` | 自動ロードが動いていません。`SYNC <table>` または `DUMP LOAD` を実行してください。 |
+| 2 | `Server is loading` | `DUMP LOAD` が実行中です。 |
+| 3 | `Replication stopped due to an incompatible schema` | binlog リーダーが非互換スキーマで停止しました。 |
+| 4 | リーダーのエラーコードの説明文 | binlog リーダーがエラーを報告しています。MySQL の生のエラー文は `/replication/status` とログで確認できます。 |
+| 5 | `SYNC is in progress` | `SYNC` が実行中です。 |
+| 6 | `Replication is not running` | binlog リーダーがエラーを記録せずに停止しています。 |
 
-これらの reason は、ダンプロード、スキーマ、リーダーエラー、`SYNC` の reason より優先されます。自動ロード中は、未初期化のテーブルがある間 `/health/detail` が `degraded` を返します。起動時のダンプ復元または `DUMP LOAD` が成功すると復元したテーブルは初期化済みになりますが、レプリケーションの再開に失敗すれば readiness は false のままです。
+順位 1 の 4 つは、設定したテーブルのどれかが初期化されていない間に使われます。自動ロード中は、未初期化のテーブルがある間 `/health/detail` が `degraded` を返します。起動時のダンプ復元または `DUMP LOAD` が成功すると復元したテーブルは初期化済みになりますが、レプリケーションの再開に失敗すれば readiness は false のままです。
 
 `mygram-cli --wait-ready INFO` は、初期ロードが終わるまで待機します。`INFO` が `Initial load failed and needs operator action` を報告した場合は、再試行回数を使い切らずに、すぐ終了ステータス 1 で終了します。起動直後にダンプを保存したりクエリを送ったりするスクリプトは、先にこのコマンドを実行できます。
 
@@ -100,7 +107,7 @@ readiness: ready
 
 遅延の時刻は、MygramDB が適用済み GTID を進めたときに更新されます。`replication_seconds_since_last_applied` は経過時間の指標であり、MySQL に新しいコミットがない証明にはなりません。ソースがアイドル中のときも、最近の適用イベントはないためです。MySQL の書き込み状況、レプリケーション状態、エラー項目と合わせて監視してください。
 
-readiness が `503` のときは、まず `reason` を読みます。実行中・再試行待ち・要オペレーター対応の初期ロード、実行中の `SYNC`、実行中のダンプロード、停止したレプリケーションリーダー、非互換スキーマが代表的な状態です。復旧は [レプリケーション](/ja/docs/replication)、ダンプの手順は [スナップショットとダンプ復旧](/ja/docs/snapshot) を参照してください。
+readiness が `503` のときは、まず `reason` を上の reason の表で確認します。復旧は [レプリケーション](/ja/docs/replication)、ダンプの手順は [スナップショットとダンプ復旧](/ja/docs/snapshot) を参照してください。
 
 ## 安全な運用変更
 
@@ -112,7 +119,14 @@ readiness が `503` のときは、まず `reason` を読みます。実行中�
 
 再起動が必要な設定変更では、構成が許すなら健全なインスタンスを残すロールアウトを行います。健全なプロセスを止める前に設定を確認し、起動後に `INFO` または `/health/ready` を確認してください。
 
-サーバーは、引数、設定、テーブル初期化のエラー、root での実行拒否、ソース認証失敗（`2003`）、権限不足などの診断済みソース要件の不備で、終了ステータス 78（`EX_CONFIG`）を返します。それ以外の起動失敗は終了ステータス 1 です。パッケージに含まれる systemd ユニットは、失敗から 5 秒後に再起動し、`RestartPreventExitStatus=78` で 78 のときは再起動しません。再起動しても設定エラーは直らないためです。自分で管理するユニットに `Restart=on-failure` を使っている場合は、同じ行を追加してください。78 で終了した原因を直したら、サービスを起動し直します。`mygramdb -c <config> --check-source` は、サーバーを起動せずにソースの要件だけを確認します。
+起動失敗時の終了ステータスは 2 種類あり、パッケージに含まれる systemd ユニットはそれぞれ異なる扱いをします。
+
+| 終了ステータス | 原因 | パッケージの systemd ユニット |
+| --- | --- | --- |
+| 78（`EX_CONFIG`） | 引数、設定、テーブル初期化のエラー、root での実行拒否、ソース認証失敗（`2003`）、権限不足などの診断済みソース要件の不備 | 再起動しません（`RestartPreventExitStatus=78`）。原因を直してからサービスを起動し直します。 |
+| 1 | それ以外の起動失敗 | 5 秒後に再起動します。 |
+
+再起動しても設定エラーは直らないため、自分で管理するユニットに `Restart=on-failure` を使っている場合は、`RestartPreventExitStatus=78` も追加してください。`mygramdb -c <config> --check-source` は、サーバーを起動せずにソースの要件だけを確認します。
 
 ## ログローテーション
 

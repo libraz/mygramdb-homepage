@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="dg" viewBox="0 0 960 388" role="img">
+  <title>Liveness and readiness verdicts</title>
+  <defs>
+    <marker id="rg-a" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+      <path class="ah" d="M0,0 L9,4.5 L0,9 z"/>
+    </marker>
+    <marker id="rg-b" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+      <path class="ah2" d="M0,0 L9,4.5 L0,9 z"/>
+    </marker>
+    <style>
+      .dg text{font-family:'IBM Plex Sans','Hiragino Sans','Noto Sans JP',system-ui,sans-serif;font-size:10.5px;fill:var(--dg-ink,#1f2328)}
+      .dg .h{font-size:12.5px;font-weight:500}
+      .dg .lbl{font-size:11px;fill:var(--dg-muted,#6e7781);letter-spacing:.06em}
+      .dg .s{font-size:10.5px;fill:var(--dg-muted,#6e7781)}
+      .dg .mono{font-family:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;fill:var(--dg-accent,#8a6a1f)}
+      .dg .grp{fill:var(--dg-group,#edeae4)}
+      .dg .chip{fill:var(--dg-chip,#fff);stroke:var(--dg-chip-br,#d7d4cd)}
+      .dg .card{fill:var(--dg-chip,#fff);stroke:var(--dg-accent,#8a6a1f)}
+      .dg .alt{fill:var(--dg-chip,#fff);stroke:var(--dg-accent-2,#3f6b8a)}
+      .dg .seam{fill:none;stroke:var(--dg-seam,#b8b4ac);stroke-dasharray:6 5}
+      .dg .rule{fill:none;stroke:var(--dg-seam,#b8b4ac);stroke-width:1}
+      .dg .ln{fill:none;stroke:var(--dg-accent,#8a6a1f);stroke-width:1.4}
+      .dg .ln2{fill:none;stroke:var(--dg-accent-2,#3f6b8a);stroke-width:1.4}
+      .dg .dash{stroke-dasharray:5 4}
+      .dg .ah{fill:var(--dg-accent,#8a6a1f)}
+      .dg .ah2{fill:var(--dg-accent-2,#3f6b8a)}
+      .dg .fill1{fill:var(--dg-accent,#8a6a1f);opacity:.16}
+      .dg .fill2{fill:var(--dg-accent-2,#3f6b8a);opacity:.16}
+      .dg .warn{fill:none;stroke:var(--dg-warn,#a3401f);stroke-width:1.6}
+      .dg .warnt{fill:var(--dg-warn,#a3401f)}
+      .dg [data-i18n]{display:none}
+      .dg [data-i18n="en"]{display:inline}
+    </style>
+  </defs>
+
+  <!-- groups -->
+  <rect class="grp" x="24" y="24" width="232" height="340" rx="8"/>
+  <rect class="grp" x="272" y="24" width="664" height="340" rx="8"/>
+
+  <!-- liveness -->
+  <rect class="chip" x="40" y="64" width="200" height="52" rx="5"/>
+  <rect class="card" x="40" y="140" width="200" height="52" rx="5"/>
+  <rect class="chip" x="40" y="216" width="200" height="52" rx="5"/>
+
+  <!-- readiness conditions -->
+  <rect class="card" x="288" y="64" width="270" height="236" rx="5"/>
+  <path class="rule" d="M304 98 H542"/>
+  <path class="rule" d="M304 144 H542"/>
+  <path class="rule" d="M304 190 H542"/>
+  <path class="rule" d="M304 236 H542"/>
+
+  <!-- verdicts -->
+  <rect class="card" x="638" y="64" width="282" height="52" rx="5"/>
+  <rect class="alt" x="638" y="140" width="282" height="196" rx="5"/>
+  <path class="rule" d="M654 210 H904"/>
+
+  <!-- edges -->
+  <path class="ln" d="M140 116 V139" marker-end="url(#rg-a)"/>
+  <path class="ln dash" d="M140 216 V193" marker-end="url(#rg-a)"/>
+  <path class="ln" d="M558 90 H637" marker-end="url(#rg-a)"/>
+  <path class="ln2" d="M558 236 H637" marker-end="url(#rg-b)"/>
+
+  <!-- language-neutral text -->
+  <text class="mono" x="140" y="162" text-anchor="middle">GET /health/live</text>
+  <text class="mono" x="400" y="46">/health/ready · /health/detail · INFO</text>
+  <text class="mono" x="304" y="132">data_initialized: true</text>
+  <text class="mono" x="304" y="178">loading: false</text>
+  <text class="mono" x="304" y="224">sync_in_progress: false</text>
+  <text class="mono" x="304" y="270">disabled · connected · starting</text>
+  <text class="mono" x="304" y="286">paused_for_dump · paused_for_sync</text>
+  <text class="mono" x="654" y="104">200 · readiness: ready</text>
+  <text class="mono" x="654" y="180">503 · readiness: not_ready</text>
+
+  <g data-i18n="en">
+    <text class="lbl" x="40" y="46">LIVENESS</text>
+    <text class="h" x="56" y="86">MygramDB process</text>
+    <text class="s" x="56" y="104">serving requests</text>
+    <text class="s" x="140" y="180" text-anchor="middle">always 200</text>
+    <text class="h" x="56" y="238">Docker health check</text>
+    <text class="s" x="56" y="256">probes this route</text>
+    <text class="s warnt" x="40" y="300">Passing it does not mean</text>
+    <text class="s warnt" x="40" y="316">the tables hold data</text>
+    <text class="lbl" x="288" y="46">READINESS</text>
+    <text class="h" x="304" y="86">Ready only when all four hold</text>
+    <text x="304" y="116">Every table has initial data</text>
+    <text x="304" y="162">No DUMP LOAD in progress</text>
+    <text x="304" y="208">No SYNC in progress</text>
+    <text x="304" y="254">Replication available</text>
+    <text class="s" x="598" y="82" text-anchor="middle">all hold</text>
+    <text class="s" x="598" y="228" text-anchor="middle">any fails</text>
+    <text class="h" x="654" y="86">Ready</text>
+    <text class="h" x="654" y="162">Not ready</text>
+    <text class="s" x="654" y="200">reason = first match, in this order:</text>
+    <text class="s" x="654" y="228">1  initial data missing (4 reasons)</text>
+    <text class="s" x="654" y="246">2  DUMP LOAD in progress</text>
+    <text class="s" x="654" y="264">3  incompatible schema</text>
+    <text class="s" x="654" y="282">4  reader error (code description)</text>
+    <text class="s" x="654" y="300">5  SYNC in progress</text>
+    <text class="s" x="654" y="318">6  replication not running</text>
+    <text class="s" x="288" y="324">A SYNC counts as a replication pause,</text>
+    <text class="s" x="288" y="340">but the server is still not ready</text>
+  </g>
+
+  <g data-i18n="ja">
+    <text class="lbl" x="40" y="46">生存確認</text>
+    <text class="h" x="56" y="86">MygramDB プロセス</text>
+    <text class="s" x="56" y="104">要求を処理している</text>
+    <text class="s" x="140" y="180" text-anchor="middle">常に 200</text>
+    <text class="h" x="56" y="238">Docker のヘルスチェック</text>
+    <text class="s" x="56" y="256">このルートを確認</text>
+    <text class="s warnt" x="40" y="300">通っても、テーブルに</text>
+    <text class="s warnt" x="40" y="316">データがあるとは限らない</text>
+    <text class="lbl" x="288" y="46">準備完了</text>
+    <text class="h" x="304" y="86">4 条件をすべて満たすときだけ ready</text>
+    <text x="304" y="116">全テーブルに初期データがある</text>
+    <text x="304" y="162">DUMP LOAD が実行中でない</text>
+    <text x="304" y="208">SYNC が実行中でない</text>
+    <text x="304" y="254">レプリケーションが利用可能</text>
+    <text class="s" x="598" y="82" text-anchor="middle">すべて満たす</text>
+    <text class="s" x="598" y="228" text-anchor="middle">1 つでも欠ける</text>
+    <text class="h" x="654" y="86">ready</text>
+    <text class="h" x="654" y="162">not ready</text>
+    <text class="s" x="654" y="200">reason は次の順で最初に一致したもの</text>
+    <text class="s" x="654" y="228">1  初期データがない（4 種類）</text>
+    <text class="s" x="654" y="246">2  DUMP LOAD 実行中</text>
+    <text class="s" x="654" y="264">3  スキーマ非互換</text>
+    <text class="s" x="654" y="282">4  リーダーエラー（コードの説明）</text>
+    <text class="s" x="654" y="300">5  SYNC 実行中</text>
+    <text class="s" x="654" y="318">6  レプリケーション停止</text>
+    <text class="s" x="288" y="324">SYNC はレプリケーションの一時停止として扱うが、</text>
+    <text class="s" x="288" y="340">サーバーは ready にならない</text>
+  </g>
+</svg>

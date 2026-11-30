@@ -63,6 +63,8 @@ Do not use `SET mysql.host` or `SET mysql.port`, and do not treat an automatic r
 
 The listeners open before the initial load, so an open port, a running process, or a passing Docker health check (which probes `/health/live`) does not mean the tables hold data. Gate traffic on `/health/ready` or on the `readiness` field of `INFO`.
 
+<DocDiagram name="readiness-gate" alt="GET /health/live always returns 200 while the process serves requests, and the Docker health check probes it, so passing it does not mean the tables hold data. /health/ready, /health/detail, and INFO share one verdict: ready, with 200, only when every table has initial data, no DUMP LOAD and no SYNC is in progress, and replication is available (disabled, connected, starting, or paused for a dump or SYNC). Otherwise the verdict is not ready, with 503, and the reason is the first match in order: missing initial data, DUMP LOAD in progress, incompatible schema, reader error, SYNC in progress, replication not running." />
+
 ```bash
 curl -fsS http://127.0.0.1:8080/health/live
 curl -fsS http://127.0.0.1:8080/health/ready
@@ -76,16 +78,21 @@ data_initialized: true
 readiness: ready
 ```
 
-Readiness stays false while any configured table has not been initialized. While initial data is incomplete, `reason` is one of four values:
+When the server is not ready, the first row that matches, in this order, determines `reason`:
 
-| Reason | Meaning |
-| --- | --- |
-| `Initial load is in progress` | The automatic loader is loading a table. |
-| `Initial load failed and will be retried` | The loader is waiting to retry after a source failure. |
-| `Initial load failed and needs operator action` | The loader stopped loading at least one table. Fix the cause and run `SYNC <table>`. |
-| `Initial data has not been loaded` | No automatic load is active. Run `SYNC <table>` or `DUMP LOAD`. |
+| Order | Reason | Meaning |
+| --- | --- | --- |
+| 1 | `Initial load failed and needs operator action` | The loader stopped loading at least one table. Fix the cause and run `SYNC <table>`. |
+| 1 | `Initial load failed and will be retried` | The loader is waiting to retry after a source failure. |
+| 1 | `Initial load is in progress` | The automatic loader is loading a table. |
+| 1 | `Initial data has not been loaded` | No automatic load is active. Run `SYNC <table>` or `DUMP LOAD`. |
+| 2 | `Server is loading` | A `DUMP LOAD` is in progress. |
+| 3 | `Replication stopped due to an incompatible schema` | The binlog reader stopped on an incompatible schema. |
+| 4 | The description of the reader's error code | The binlog reader reports an error. The raw MySQL text is in `/replication/status` and the logs. |
+| 5 | `SYNC is in progress` | A `SYNC` is running. |
+| 6 | `Replication is not running` | The binlog reader is stopped without a recorded error. |
 
-These reasons take precedence over the dump-load, schema, reader-error, and `SYNC` reasons. During an automatic load, `/health/detail` reports `degraded` while any table is uninitialized. A successful startup dump restore or `DUMP LOAD` marks restored tables initialized, but a replication restart failure still leaves readiness false.
+The four order-1 reasons apply while any configured table has not been initialized. During an automatic load, `/health/detail` reports `degraded` while any table is uninitialized. A successful startup dump restore or `DUMP LOAD` marks restored tables initialized, but a replication restart failure still leaves readiness false.
 
 `mygram-cli --wait-ready INFO` blocks until the initial load finishes. When `INFO` reports `Initial load failed and needs operator action`, it exits with status 1 at once instead of spending its retry budget. Scripts that save a dump or send queries right after startup can run it first.
 
@@ -104,7 +111,7 @@ The full error remains available to authorized clients and in the logs.
 
 The lag timestamp is updated when MygramDB advances the applied GTID. `replication_seconds_since_last_applied` is an elapsed-time signal, not proof that MySQL has no new commits: an idle source also has no recent applied event. Alert on it together with MySQL write activity, replication state, and the error fields.
 
-If readiness returns `503`, use its `reason` first. Common states are an initial load that is running, waiting to retry, or needs operator action, an active `SYNC`, an active dump load, a stopped replication reader, or an incompatible schema. See [Replication](/docs/replication) for recovery and [Snapshot and dump recovery](/docs/snapshot) for dump procedures.
+If readiness returns `503`, look up its `reason` in the reason table above first. See [Replication](/docs/replication) for recovery and [Snapshot and dump recovery](/docs/snapshot) for dump procedures.
 
 ## Safe operational changes
 
@@ -116,7 +123,14 @@ The rate limiter uses one token bucket per client IP across TCP and HTTP. `capac
 
 For settings that require restart, use a rollout that keeps a healthy instance available if the deployment topology allows it. Confirm the configuration before stopping a healthy process, then confirm `INFO` or `/health/ready` after it starts.
 
-The server exits with status 78 (`EX_CONFIG`) for argument, configuration, and table-initialization errors, for a refusal to run as root, for a source authentication failure (`2003`), and for a diagnosed source requirement failure such as missing grants. Other startup failures exit with status 1. The systemd units shipped in the packages restart failures after 5 seconds and set `RestartPreventExitStatus=78`, because a restart cannot fix a configuration error. A unit you maintain yourself with `Restart=on-failure` should add the same line. After fixing the cause of a 78 exit, start the service again. `mygramdb -c <config> --check-source` runs the source checks without starting the server.
+Startup failures exit with one of two statuses, and the systemd units shipped in the packages treat them differently:
+
+| Exit status | Cause | Packaged systemd units |
+| --- | --- | --- |
+| 78 (`EX_CONFIG`) | Argument, configuration, or table-initialization error; refusal to run as root; source authentication failure (`2003`); diagnosed source requirement failure such as missing grants | Not restarted (`RestartPreventExitStatus=78`). Fix the cause, then start the service again. |
+| 1 | Any other startup failure | Restarted after 5 seconds |
+
+A restart cannot fix a configuration error, so a unit you maintain yourself with `Restart=on-failure` should add `RestartPreventExitStatus=78` as well. `mygramdb -c <config> --check-source` runs the source checks without starting the server.
 
 ## Log rotation
 

@@ -51,7 +51,18 @@ When `auto_initial_snapshot` is enabled, use `start_from: "snapshot"` for both s
 
 The listeners open first. A background loader then runs a `SYNC` for each uninitialized table, one at a time in configuration order, each with its own snapshot. The same loader runs when `dump.load_on_startup: true` is set and no dump was restored. Until a table is loaded, reads of it return `6029`, and readiness reports why the server is not ready (see [Operations Guide](/docs/operations)).
 
-The loader retries source failures `2000`, `2002`, and `2004`. It waits 5 seconds after the first failure and doubles the delay for each consecutive failure, up to 300 seconds. Only retryable failures after the snapshot `SELECT` was sent count against the per-table budget, and the fifth such failure ends automatic loading of that table. A permanent failure ends it at once. The process stays up and logs `startup_load_abandoned` at error level with the table, error code, message, and budget used. The loader then moves on to the next uninitialized table. Correct the cause and run `SYNC <table>` to load the abandoned table.
+<DocDiagram name="startup-initial-index" alt="At startup the server checks the source and tables. With dump.load_on_startup it restores dump.dir/default_filename and, if the dump is valid for this source, replays the binlog from the saved GTID. Without a restored dump the listeners open with no data. If auto_initial_snapshot is true or a requested dump was not restored, uninitialized tables load in the background with SYNC, one at a time in configuration order; until a table is loaded its reads return 6029. Source failures 2000, 2002, and 2004 are retried after 5 seconds, doubling to 300 seconds, and the fifth failure after the snapshot SELECT gives up and logs startup_load_abandoned." />
+
+A retryable failure waits 5 seconds after the first failure and doubles the delay for each consecutive failure, up to 300 seconds. Each kind of failure affects the per-table budget differently:
+
+| Failure | Counts against the budget | Loader action |
+| --- | --- | --- |
+| `2000`, `2002`, or `2004` after the snapshot `SELECT` was sent | Yes | Retries after the delay. The fifth such failure ends automatic loading of the table. |
+| `2000`, `2002`, or `2004` before the snapshot `SELECT` was sent | No | Retries after the delay. |
+| `4011` because replication is already paused | No | Retries after the delay. |
+| Permanent failure | — | Ends automatic loading of the table at once. |
+
+When automatic loading of a table ends, the process stays up and logs `startup_load_abandoned` at error level with the table, error code, message, and budget used. The loader then moves on to the next uninitialized table. Correct the cause and run `SYNC <table>` to load the abandoned table.
 
 The server logs `server_listening` once when the listeners are open, and `server_ready` once when every configured table has initial data and the listeners are open.
 
@@ -214,7 +225,16 @@ A manual `SYNC` of a table the automatic loader abandoned also returns `4011` wh
 
 ### Operations That Block Starting SYNC
 
-`SYNC`, `DUMP SAVE`, `DUMP LOAD`, `OPTIMIZE`, and scheduled dumps share one operation slot. A new `SYNC` request is rejected while any of those operations is in progress: `ERROR 6030 Cannot start SYNC while <operation> is in progress` for `OPTIMIZE`, `DUMP SAVE`, or `DUMP LOAD`, and `ERROR 4011` for another `SYNC`. Retry after the operation completes.
+`SYNC`, `DUMP SAVE`, `DUMP LOAD`, `OPTIMIZE`, and scheduled dumps share one operation slot. A new `SYNC` request is rejected while any of those operations is in progress:
+
+| Operation in progress | Response to a new `SYNC` |
+| --- | --- |
+| `OPTIMIZE` | `ERROR 6030 Cannot start SYNC while OPTIMIZE is in progress` |
+| `DUMP SAVE` or a scheduled dump | `ERROR 6030 Cannot start SYNC while DUMP SAVE is in progress` |
+| `DUMP LOAD` | `ERROR 6030 Cannot start SYNC while DUMP LOAD is in progress` |
+| Another `SYNC`, or any other operation holding the slot | `ERROR 4011 Cannot start SYNC while <operation> is in progress` |
+
+The `6030` and `4011` rows share a message shape; branch on the code, not the text. Retry after the operation completes.
 
 ### Command Behavior During SYNC
 
@@ -370,13 +390,19 @@ Automatic initial loading abandons the table after this error. Exempt the accoun
 
 XA prepare events, MariaDB event-level compressed query/row events, MySQL `TRANSACTION_PAYLOAD_EVENT` events (transaction compression), and `PARTIAL_UPDATE_ROWS_EVENT` events (partial JSON row updates) can remain in the binlog after the server setting that produced them has changed. Repeating a normal restart from the old position replays the same event and stops replication again.
 
-When replication stops with error code `2017`, run `SYNC` for the most important table first. MygramDB rebuilds that table and restarts the shared stream from its snapshot marker, past the undecodable interval. Then run `SYNC` for every other replicated table, one at a time. The first recovery moves the shared stream forward, so a table you do not rebuild misses any writes made in the skipped interval.
+When replication stops with error code `2017`:
+
+1. Run `SYNC` for the most important table first. MygramDB rebuilds that table and restarts the shared stream from its snapshot marker, past the undecodable interval.
+2. Wait for `SYNC STATUS` to report `COMPLETED` and `replication=STARTED`.
+3. Run `SYNC` for every other replicated table, one at a time, waiting for the same status after each.
+
+The first recovery moves the shared stream forward, so a table you do not rebuild misses any writes made in the skipped interval.
 
 A monitored table's `TABLE_MAP` without full row metadata, with malformed optional metadata, or with an unsizeable column type stops with `2017`. Ensure the source runs `binlog_row_metadata=FULL` before rebuilding; changing that setting does not repair older binlog events.
 
 MariaDB event-level compression from `log_bin_compress` remains unsupported and is one of the `2017` recovery cases. A `COMPRESSED` `VARCHAR`/`TEXT` column in an ordinary MariaDB row event is different: MygramDB inflates it before indexing. An unknown or corrupt compressed-column payload is reported as row decode error `2008` and follows normal reconnect handling. Use the `2017` sequence only for an undecodable event.
 
-When `api.admin_token` is configured, keep the entire recovery sequence in one authenticated CLI connection: authentication is per connection and does not carry across separate `mygram-cli` processes. Wait for `SYNC STATUS` to report `COMPLETED` and `replication=STARTED` before issuing the next table's `SYNC`.
+When `api.admin_token` is configured, keep the entire recovery sequence in one authenticated CLI connection: authentication is per connection and does not carry across separate `mygram-cli` processes.
 
 ```text
 $ mygram-cli

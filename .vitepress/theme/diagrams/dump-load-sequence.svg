@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="dg" viewBox="0 0 960 606" role="img">
+  <title>DUMP LOAD steps and failure outcomes</title>
+  <defs>
+    <marker id="dl-a" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+      <path class="ah" d="M0,0 L9,4.5 L0,9 z"/>
+    </marker>
+    <marker id="dl-w" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+      <path class="warnt" d="M0,0 L9,4.5 L0,9 z"/>
+    </marker>
+    <style>
+      .dg text{font-family:'IBM Plex Sans','Hiragino Sans','Noto Sans JP',system-ui,sans-serif;font-size:10.5px;fill:var(--dg-ink,#1f2328)}
+      .dg .h{font-size:12.5px;font-weight:500}
+      .dg .lbl{font-size:11px;fill:var(--dg-muted,#6e7781);letter-spacing:.06em}
+      .dg .s{font-size:10.5px;fill:var(--dg-muted,#6e7781)}
+      .dg .mono{font-family:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;font-size:10.5px;fill:var(--dg-accent,#8a6a1f)}
+      .dg .grp{fill:var(--dg-group,#edeae4)}
+      .dg .chip{fill:var(--dg-chip,#fff);stroke:var(--dg-chip-br,#d7d4cd)}
+      .dg .card{fill:var(--dg-chip,#fff);stroke:var(--dg-accent,#8a6a1f)}
+      .dg .alt{fill:var(--dg-chip,#fff);stroke:var(--dg-accent-2,#3f6b8a)}
+      .dg .seam{fill:none;stroke:var(--dg-seam,#b8b4ac);stroke-dasharray:6 5}
+      .dg .rule{fill:none;stroke:var(--dg-seam,#b8b4ac);stroke-width:1}
+      .dg .ln{fill:none;stroke:var(--dg-accent,#8a6a1f);stroke-width:1.4}
+      .dg .ln2{fill:none;stroke:var(--dg-accent-2,#3f6b8a);stroke-width:1.4}
+      .dg .dash{stroke-dasharray:5 4}
+      .dg .ah{fill:var(--dg-accent,#8a6a1f)}
+      .dg .ah2{fill:var(--dg-accent-2,#3f6b8a)}
+      .dg .fill1{fill:var(--dg-accent,#8a6a1f);opacity:.16}
+      .dg .fill2{fill:var(--dg-accent-2,#3f6b8a);opacity:.16}
+      .dg .warn{fill:none;stroke:var(--dg-warn,#a3401f);stroke-width:1.6}
+      .dg .warnt{fill:var(--dg-warn,#a3401f)}
+      .dg [data-i18n]{display:none}
+      .dg [data-i18n="en"]{display:inline}
+    </style>
+  </defs>
+
+  <!-- main column -->
+  <rect class="card" x="120" y="20" width="340" height="52" rx="5"/>
+  <rect class="chip" x="120" y="96" width="340" height="62" rx="5"/>
+  <rect class="card" x="120" y="182" width="340" height="96" rx="5"/>
+  <rect class="card" x="120" y="302" width="340" height="108" rx="5"/>
+  <rect class="chip" x="120" y="434" width="340" height="52" rx="5"/>
+  <rect class="card" x="120" y="530" width="340" height="52" rx="5"/>
+
+  <!-- side column -->
+  <rect class="chip" x="560" y="20" width="340" height="52" rx="5"/>
+  <rect class="chip" x="560" y="182" width="340" height="96" rx="5"/>
+  <rect class="chip" x="560" y="434" width="340" height="80" rx="5"/>
+
+  <!-- edges -->
+  <path class="ln" d="M290 72 V95" marker-end="url(#dl-a)"/>
+  <path class="ln" d="M290 158 V181" marker-end="url(#dl-a)"/>
+  <path class="ln" d="M290 278 V301" marker-end="url(#dl-a)"/>
+  <path class="ln" d="M290 410 V433" marker-end="url(#dl-a)"/>
+  <path class="ln" d="M290 486 V529" marker-end="url(#dl-a)"/>
+  <path class="warn dash" d="M460 46 H559" marker-end="url(#dl-w)"/>
+  <path class="warn" d="M460 230 H559" marker-end="url(#dl-w)"/>
+  <path class="warn" d="M460 460 H559" marker-end="url(#dl-w)"/>
+
+  <!-- language-neutral text -->
+  <text class="mono" x="290" y="42" text-anchor="middle">DUMP LOAD &lt;file&gt;</text>
+  <text class="mono" x="290" y="552" text-anchor="middle">OK LOADED &lt;file&gt;</text>
+  <text class="mono" x="290" y="570" text-anchor="middle">DUMP STATUS: COMPLETED</text>
+
+  <g data-i18n="en">
+    <text class="s" x="290" y="60" text-anchor="middle">synchronous: the reply comes after the load</text>
+    <text class="s warnt" x="576" y="42">Refused while a SYNC runs: 4011</text>
+    <text class="s warnt" x="576" y="58">while OPTIMIZE, DUMP SAVE or DUMP LOAD runs: 6030</text>
+    <text class="h" x="136" y="117">Pause and drain replication</text>
+    <text class="s" x="136" y="135">table reads return 6028 until the load ends</text>
+    <text class="s" x="136" y="150"><tspan class="mono">DUMP STATUS: LOADING</tspan></text>
+    <text class="h" x="136" y="204">Read and check the whole file</text>
+    <text class="s" x="136" y="224">section CRCs, restore memory limits,</text>
+    <text class="s" x="136" y="240">table set and compatibility settings,</text>
+    <text class="s" x="136" y="256">MySQL host/port/database, source UUID, GTID</text>
+    <text class="s warnt" x="510" y="222" text-anchor="middle">fails</text>
+    <text class="h" x="576" y="204">Nothing is replaced</text>
+    <text class="s" x="576" y="224">live index and document store unchanged</text>
+    <text class="s" x="576" y="240">replication is restored</text>
+    <text class="s" x="576" y="256"><tspan class="mono">DUMP STATUS: FAILED</tspan>, reply is an error</text>
+    <text class="s" x="300" y="294">passes</text>
+    <text class="h" x="136" y="324">Install the restored tables</text>
+    <text class="s" x="136" y="344">1  set the loaded GTID</text>
+    <text class="s" x="136" y="360">2  clear the query cache</text>
+    <text class="s" x="136" y="376">3  rebuild search statistics (BM25)</text>
+    <text class="s" x="136" y="392">4  mark every table initialized</text>
+    <text class="h" x="136" y="456">Restart replication</text>
+    <text class="s" x="136" y="474">a reader stopped before the load stays stopped</text>
+    <text class="s warnt" x="510" y="452" text-anchor="middle">fails</text>
+    <text class="h" x="576" y="456">Restored data stays installed</text>
+    <text class="s" x="576" y="474">served with replication stopped</text>
+    <text class="s" x="576" y="490">readiness: not_ready</text>
+    <text class="s" x="576" y="506">reply is an error</text>
+    <text class="s" x="300" y="510">restarted</text>
+  </g>
+
+  <g data-i18n="ja">
+    <text class="s" x="290" y="60" text-anchor="middle">同期処理。読み込みが終わってから応答する</text>
+    <text class="s warnt" x="576" y="42">SYNC 実行中は 4011 で拒否</text>
+    <text class="s warnt" x="576" y="58">OPTIMIZE、DUMP SAVE、DUMP LOAD 実行中は 6030</text>
+    <text class="h" x="136" y="117">レプリケーションを停止してドレイン</text>
+    <text class="s" x="136" y="135">読み込みが終わるまでテーブル読み取りは 6028</text>
+    <text class="s" x="136" y="150"><tspan class="mono">DUMP STATUS: LOADING</tspan></text>
+    <text class="h" x="136" y="204">ファイル全体を読み込んで検査</text>
+    <text class="s" x="136" y="224">セクション CRC、復元メモリ上限、</text>
+    <text class="s" x="136" y="240">テーブル構成と互換性設定、</text>
+    <text class="s" x="136" y="256">MySQL の host/port/database、ソース UUID、GTID</text>
+    <text class="s warnt" x="510" y="222" text-anchor="middle">失敗</text>
+    <text class="h" x="576" y="204">何も置き換えない</text>
+    <text class="s" x="576" y="224">稼働中のインデックスとドキュメントストアはそのまま</text>
+    <text class="s" x="576" y="240">レプリケーションは元に戻す</text>
+    <text class="s" x="576" y="256"><tspan class="mono">DUMP STATUS: FAILED</tspan>、応答はエラー</text>
+    <text class="s" x="300" y="294">成功</text>
+    <text class="h" x="136" y="324">復元したテーブルを適用</text>
+    <text class="s" x="136" y="344">1  読み込んだ GTID を設定</text>
+    <text class="s" x="136" y="360">2  クエリキャッシュを消去</text>
+    <text class="s" x="136" y="376">3  検索統計（BM25）を再構築</text>
+    <text class="s" x="136" y="392">4  全テーブルを初期化済みにする</text>
+    <text class="h" x="136" y="456">レプリケーションを再開</text>
+    <text class="s" x="136" y="474">読み込み前に停止していたリーダーは停止のまま</text>
+    <text class="s warnt" x="510" y="452" text-anchor="middle">失敗</text>
+    <text class="h" x="576" y="456">復元したデータは適用済みのまま</text>
+    <text class="s" x="576" y="474">レプリケーション停止のまま応答を続ける</text>
+    <text class="s" x="576" y="490">readiness: not_ready</text>
+    <text class="s" x="576" y="506">応答はエラー</text>
+    <text class="s" x="300" y="510">再開できた</text>
+  </g>
+</svg>
