@@ -1,7 +1,7 @@
 // Verifies the numbers this site restates from somewhere else, so a stale one
 // fails the build instead of shipping.
 //
-// Two kinds of drift have happened here and are covered:
+// Three kinds of drift have happened here and are covered:
 //
 //   1. The advertised version. `latestVersion` in .vitepress/config.ts drives
 //      the nav, the JSON-LD and the release-notes link, and it sat at 1.10.0
@@ -12,6 +12,8 @@
 //      current index-only sizing advice. The server now retains normalized text
 //      in every mode for query-time highlighting, so those figures and claims
 //      cannot be used to size a current deployment.
+//   3. Pinned image tags and version samples in examples, which stayed at
+//      1.12.0 after the advertised version moved on.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -99,6 +101,34 @@ for (const file of walk(path.join(root, 'src'))) {
         }
       }
     })
+}
+
+// --- 3. Image tags and version samples match the advertised version -----------
+
+// Pinned image tags (`mygram-db:1.12.0`, `mygramdb:1.12.0`, `MYGRAMDB_VERSION=1.12.0`)
+// and version samples in example output are copied by readers as-is.
+const VERSION_PATTERNS = [
+  /mygram-?db:(\d+\.\d+\.\d+)/gi,
+  /MYGRAMDB_VERSION=(\d+\.\d+\.\d+)/g,
+  /^version: MygramDB v(\d+\.\d+\.\d+)$/gm,
+  /"version": "(\d+\.\d+\.\d+)"/g,
+  /mygramdb_server_info\{version="(\d+\.\d+\.\d+)"\}/g
+]
+
+if (siteVersion) {
+  for (const file of walk(path.join(root, 'src'))) {
+    const rel = path.relative(root, file)
+    const lines = fs.readFileSync(file, 'utf-8').split('\n')
+    lines.forEach((line, i) => {
+      for (const pattern of VERSION_PATTERNS) {
+        for (const m of line.matchAll(new RegExp(pattern.source, pattern.flags.replace('m', '')))) {
+          if (m[1] !== siteVersion) {
+            problems.push(`${rel}:${i + 1} shows version ${m[1]}; the site advertises v${siteVersion}.`)
+          }
+        }
+      }
+    })
+  }
 }
 
 // --- report ------------------------------------------------------------------

@@ -95,7 +95,7 @@ docker run -d --name mygramdb \
   -e TABLE_NGRAM_SIZE=2 \
   -e REPLICATION_SERVER_ID=12345 \
   -e NETWORK_ALLOW_CIDRS=127.0.0.1/32,::1/128,172.16.0.0/12 \
-  ghcr.io/libraz/mygram-db:1.12.0
+  ghcr.io/libraz/mygram-db:1.14.0
 ```
 
 ::: warning Network allowlist

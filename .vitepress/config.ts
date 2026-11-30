@@ -8,7 +8,7 @@ const githubUrl = 'https://github.com/libraz/mygram-db'
 // Newest released version in the core repo's CHANGELOG. scripts/check-facts.mjs
 // compares this against that changelog on every build, so a release cannot
 // leave the site pointing at the previous one.
-const latestVersion = '1.12.0'
+const latestVersion = '1.14.0'
 
 /** Per-locale structured data and social-card copy. Japanese answers mirror /ja/faq. */
 type Locale = 'en' | 'ja'

@@ -244,7 +244,7 @@ docker run -d --name mygramdb-standalone \
   -v "$PWD/my-config.yaml:/etc/mygramdb/config.yaml:ro" \
   -e SKIP_CONFIG_GEN=true \
   -e MYGRAM_API_ADMIN_TOKEN \
-  ghcr.io/libraz/mygram-db:1.12.0 \
+  ghcr.io/libraz/mygram-db:1.14.0 \
   mygramdb -c /etc/mygramdb/config.yaml
 ```
 
@@ -262,7 +262,7 @@ VERSION=$(git describe --tags --abbrev=0 | sed 's/^v//')
 docker build --build-arg MYGRAMDB_VERSION=$VERSION -t mygramdb:$VERSION .
 
 # または、リリース済みバージョンを手動で指定
-docker build --build-arg MYGRAMDB_VERSION=1.12.0 -t mygramdb:1.12.0 .
+docker build --build-arg MYGRAMDB_VERSION=1.14.0 -t mygramdb:1.14.0 .
 
 # latest タグを付与
 docker tag mygramdb:$VERSION mygramdb:latest
@@ -275,8 +275,8 @@ docker tag mygramdb:$VERSION mygramdb:latest
 リポジトリにあるのは `docker-compose.yml` で、本番専用の Compose ファイルはありません。ローカルビルドの代わりに公開イメージを使う場合は、このファイルが参照するタグを付けます。
 
 ```bash
-docker pull ghcr.io/libraz/mygram-db:1.12.0
-docker tag ghcr.io/libraz/mygram-db:1.12.0 mygramdb:1.12.0
+docker pull ghcr.io/libraz/mygram-db:1.14.0
+docker tag ghcr.io/libraz/mygram-db:1.14.0 mygramdb:1.14.0
 ```
 
 ### 環境設定
@@ -315,9 +315,9 @@ LOG_FORMAT=json
 
 3. 本番設定で起動します。1 行目は上でタグを付けた公開イメージを使い、2 行目はこのチェックアウトからビルドします。
 ```bash
-MYGRAMDB_VERSION=1.12.0 docker compose --env-file .env.prod up -d --no-build
+MYGRAMDB_VERSION=1.14.0 docker compose --env-file .env.prod up -d --no-build
 # またはローカルでビルド
-MYGRAMDB_VERSION=1.12.0 docker compose --env-file .env.prod up -d --build
+MYGRAMDB_VERSION=1.14.0 docker compose --env-file .env.prod up -d --build
 ```
 
 ### リソース制限
@@ -446,10 +446,10 @@ docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h 127.0.0.1 
 
 ```bash
 # バージョンを確認
-docker run --rm mygramdb:1.12.0 --version
+docker run --rm mygramdb:1.14.0 --version
 
 # ヘルプを表示
-docker run --rm mygramdb:1.12.0 --help
+docker run --rm mygramdb:1.14.0 --help
 
 # 実行中のコンテナの設定を検証
 docker compose exec mygramdb mygramdb -t /etc/mygramdb/config.yaml

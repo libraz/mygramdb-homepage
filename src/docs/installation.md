@@ -50,17 +50,19 @@ Starting the image does not load your existing data. Run `SYNC <table>` for that
 :::
 
 ```bash
-docker pull ghcr.io/libraz/mygram-db:1.12.0
+docker pull ghcr.io/libraz/mygram-db:1.14.0
 
 docker run -d \
   -p 127.0.0.1:11016:11016 \
   -p 127.0.0.1:8080:8080 \
   -v /path/to/config.yaml:/etc/mygramdb/config.yaml:ro \
-  ghcr.io/libraz/mygram-db:1.12.0
+  ghcr.io/libraz/mygram-db:1.14.0
 ```
 
 Available tags:
-- `ghcr.io/libraz/mygram-db:1.12.0`
+- `ghcr.io/libraz/mygram-db:1.14.0`
+- `ghcr.io/libraz/mygram-db:1.14` (newest 1.14.x)
+- `ghcr.io/libraz/mygram-db:1` (newest 1.x)
 - `ghcr.io/libraz/mygram-db:latest`
 
 Supports both `linux/amd64` and `linux/arm64`.

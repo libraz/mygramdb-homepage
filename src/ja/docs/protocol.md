@@ -168,7 +168,7 @@ Redis 形式のキーと値を、複数のセクションに分けて返しま�
 OK INFO
 
 # Server
-version: 1.12.0
+version: MygramDB v1.14.0
 uptime_seconds: 3600
 data_initialized: true
 readiness: ready

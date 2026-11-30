@@ -244,7 +244,7 @@ docker run -d --name mygramdb-standalone \
   -v "$PWD/my-config.yaml:/etc/mygramdb/config.yaml:ro" \
   -e SKIP_CONFIG_GEN=true \
   -e MYGRAM_API_ADMIN_TOKEN \
-  ghcr.io/libraz/mygram-db:1.12.0 \
+  ghcr.io/libraz/mygram-db:1.14.0 \
   mygramdb -c /etc/mygramdb/config.yaml
 ```
 
@@ -262,7 +262,7 @@ VERSION=$(git describe --tags --abbrev=0 | sed 's/^v//')
 docker build --build-arg MYGRAMDB_VERSION=$VERSION -t mygramdb:$VERSION .
 
 # Or specify the released version manually
-docker build --build-arg MYGRAMDB_VERSION=1.12.0 -t mygramdb:1.12.0 .
+docker build --build-arg MYGRAMDB_VERSION=1.14.0 -t mygramdb:1.14.0 .
 
 # Tag as latest
 docker tag mygramdb:$VERSION mygramdb:latest
@@ -275,8 +275,8 @@ docker tag mygramdb:$VERSION mygramdb:latest
 The repository ships `docker-compose.yml`; it has no separate production Compose file. To use the published image instead of building locally, give it the tag expected by that file:
 
 ```bash
-docker pull ghcr.io/libraz/mygram-db:1.12.0
-docker tag ghcr.io/libraz/mygram-db:1.12.0 mygramdb:1.12.0
+docker pull ghcr.io/libraz/mygram-db:1.14.0
+docker tag ghcr.io/libraz/mygram-db:1.14.0 mygramdb:1.14.0
 ```
 
 ### Environment Setup
@@ -315,9 +315,9 @@ LOG_FORMAT=json
 
 3. Start with production configuration. The first command uses the published image tagged above; the second builds the image from this checkout instead:
 ```bash
-MYGRAMDB_VERSION=1.12.0 docker compose --env-file .env.prod up -d --no-build
+MYGRAMDB_VERSION=1.14.0 docker compose --env-file .env.prod up -d --no-build
 # Or build locally:
-MYGRAMDB_VERSION=1.12.0 docker compose --env-file .env.prod up -d --build
+MYGRAMDB_VERSION=1.14.0 docker compose --env-file .env.prod up -d --build
 ```
 
 ### Resource Limits
@@ -446,10 +446,10 @@ docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -h 127.0.0.1 
 
 ```bash
 # Check version
-docker run --rm mygramdb:1.12.0 --version
+docker run --rm mygramdb:1.14.0 --version
 
 # Show help
-docker run --rm mygramdb:1.12.0 --help
+docker run --rm mygramdb:1.14.0 --help
 
 # Test the running container's configuration
 docker compose exec mygramdb mygramdb -t /etc/mygramdb/config.yaml

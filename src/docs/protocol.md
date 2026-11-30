@@ -168,7 +168,7 @@ Returns server information in Redis-style key-value format with multiple section
 OK INFO
 
 # Server
-version: 1.12.0
+version: MygramDB v1.14.0
 uptime_seconds: 3600
 data_initialized: true
 readiness: ready
