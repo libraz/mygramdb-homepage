@@ -7,6 +7,10 @@ head:
       content: MygramDB architecture, search engine design, binlog replication, in-memory index, thread model, snapshot persistence
 ---
 
+<script setup>
+import benchmark, { rowsEn } from '../data/benchmark'
+</script>
+
 # Architecture
 
 MygramDB runs as a sidecar process alongside MySQL (8.4/9.7/26.x) or MariaDB (10.11+/11.x/12.x). It reads the upstream server's binlog (binary log) to build and maintain an in-memory full-text index, then serves search queries over TCP and HTTP. The server flavor is detected with a capability probe, so the same binary and config work with either.
@@ -119,13 +123,13 @@ MygramDB dump files exist to restore the search index quickly. Backups and point
 
 <DocDiagram name="memory-layout" alt="Per table, the index holds an n-gram map and posting lists, and the document store holds primary keys, filter columns, and normalized text; a shared cache holds query results and an n-gram reverse index." />
 
-**Sizing reference.** The figures below come from the published v1.10.0 benchmark run: 1.1M Wikipedia articles (1M English, 100K Japanese, avg. 666 chars) with `verify_text: all`, in a 32 GiB container. See [Benchmarks](/benchmarks) for the full run.
+**Sizing reference.** The figures below come from the published v{{ benchmark.run.mygramdbVersion }} benchmark run: {{ rowsEn(benchmark.run.datasetRows) }} Wikipedia articles ({{ rowsEn(benchmark.run.datasetEnglishRows) }} English, {{ rowsEn(benchmark.run.datasetJapaneseRows) }} Japanese, avg. {{ benchmark.run.averageCharacters }} chars) with `verify_text: all`, in a {{ benchmark.run.dockerMemoryGiB }} GiB container. See [Benchmarks](/benchmarks) for the full run.
 
 | Component | Memory |
 |-----------|--------|
-| Index (n-gram map + posting lists) | ~152 MB |
-| DocumentStore + Text Store | ~1.78 GB |
-| **Total RSS** | **~3.41 GB** |
+| Index (n-gram map + posting lists) | ~{{ benchmark.memory.indexMb }} MB |
+| DocumentStore + Text Store | ~{{ benchmark.memory.documentsGb }} GB |
+| **Total RSS** | **~{{ benchmark.memory.processRssGb }} GB** |
 
 The server keeps normalized text even with `verify_text: off`, because highlighting is a query-level feature. `verify_text` controls post-filtering, not text storage. The [FAQ](/faq#how-much-memory-does-mygramdb-need) explains how to use this benchmark for capacity planning.
 

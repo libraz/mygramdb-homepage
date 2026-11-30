@@ -4,7 +4,7 @@ description: MygramDB のよくある質問。アーキテクチャ、ベンチ�
 ---
 
 <script setup>
-import benchmark from '../data/benchmark'
+import benchmark, { rowsJa } from '../data/benchmark'
 import { VERIFY_ALL_PER_MILLION_GB, PLANNING_10M_ALL_GB } from '../data/memory'
 </script>
 
@@ -237,7 +237,7 @@ MygramDB は「既存の MySQL に検索レプリカを追加する」作業を�
 
 ### ベンチマークのハードウェア環境は？
 
-{{ (benchmark.run.datasetRows / 1e4).toLocaleString() }}万件の Wikipedia 記事（英語 100万件と日本語 10万件）でテストしました。MySQL {{ benchmark.run.mysqlVersion }} は Docker で実行し、MygramDB は `verify_text: all`（正規化文字列との部分文字列照合）、クエリキャッシュ無効で実行しています。{{ benchmark.run.host }} ホスト（{{ benchmark.run.hostCores }} コア / {{ benchmark.run.hostMemoryGiB }} GiB）で Docker Desktop に {{ benchmark.run.dockerMemoryGiB }} GiB を割り当て、コンテナからは {{ benchmark.run.containerMemoryGiB }} GiB が利用可能な状態で実行しました。各クエリはウォームアップ {{ benchmark.run.warmup }}回のあと {{ benchmark.run.iterations }}回計測しています。計測したクエリの件数は MySQL FULLTEXT と同じでしたが、すべてのクエリで同じ意味になることを示すものではありません。別のハードウェアやメモリ上限では絶対レイテンシが変わります。
+{{ rowsJa(benchmark.run.datasetRows) }}件の Wikipedia 記事（英語 {{ rowsJa(benchmark.run.datasetEnglishRows) }}件と日本語 {{ rowsJa(benchmark.run.datasetJapaneseRows) }}件）でテストしました。MySQL {{ benchmark.run.mysqlVersion }} は Docker で実行し、MygramDB は `verify_text: all`（正規化文字列との部分文字列照合）、クエリキャッシュ無効で実行しています。{{ benchmark.run.host }} ホスト（{{ benchmark.run.hostCores }} コア / {{ benchmark.run.hostMemoryGiB }} GiB）で Docker Desktop に {{ benchmark.run.dockerMemoryGiB }} GiB を割り当て、コンテナからは {{ benchmark.run.containerMemoryGiB }} GiB が利用可能な状態で実行しました。各クエリはウォームアップ {{ benchmark.run.warmup }}回のあと {{ benchmark.run.iterations }}回計測しています。計測したクエリの件数は MySQL FULLTEXT と同じでしたが、すべてのクエリで同じ意味になることを示すものではありません。別のハードウェアやメモリ上限では絶対レイテンシが変わります。
 
 ### ベンチマークで MySQL 側の設定はチューニングしましたか？
 

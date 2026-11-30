@@ -7,6 +7,10 @@ head:
       content: MygramDB アーキテクチャ, 検索エンジン 設計, binlog レプリケーション, インメモリ インデックス, スレッドモデル, スナップショット 永続化
 ---
 
+<script setup>
+import benchmark, { rowsJa } from '../../data/benchmark'
+</script>
+
 # アーキテクチャ
 
 MygramDB は MySQL（8.4/9.7/26.x）または MariaDB（10.11+/11.x/12.x）の横に置くサイドカープロセスとして動作します。接続先サーバーの binlog（バイナリログ）を読み取り、インメモリの全文インデックスを構築・維持して、TCP と HTTP で検索クエリに応答します。サーバー種別は機能プローブで判定するため、同じバイナリと設定でどちらにも対応できます。
@@ -119,13 +123,13 @@ MygramDB のダンプファイルは、検索インデックスを素早く復�
 
 <DocDiagram name="memory-layout" alt="テーブルごとに、インデックスが N-gram マップとポスティングリストを、ドキュメントストアが主キー、フィルタカラム、正規化テキストを保持し、共有キャッシュがクエリ結果と N-gram 逆引きインデックスを持つメモリ構成図" />
 
-**サイジングの参考値。** 以下は公開している v1.10.0 のベンチマーク実測値です。110万件の Wikipedia 記事（英語 100万件・日本語 10万件、平均 666文字）を `verify_text: all` で、32 GiB のコンテナ上で計測しています。実行条件の全体は[ベンチマーク](/ja/benchmarks)をご覧ください。
+**サイジングの参考値。** 以下は公開している v{{ benchmark.run.mygramdbVersion }} のベンチマーク実測値です。{{ rowsJa(benchmark.run.datasetRows) }}件の Wikipedia 記事（英語 {{ rowsJa(benchmark.run.datasetEnglishRows) }}件・日本語 {{ rowsJa(benchmark.run.datasetJapaneseRows) }}件、平均 {{ benchmark.run.averageCharacters }} 文字）を `verify_text: all` で、{{ benchmark.run.dockerMemoryGiB }} GiB のコンテナ上で計測しています。実行条件の全体は[ベンチマーク](/ja/benchmarks)をご覧ください。
 
 | コンポーネント | メモリ |
 |--------------|--------|
-| Index（N-gram マップ + ポスティングリスト） | 約 152 MB |
-| DocumentStore + テキストストア | 約 1.78 GB |
-| **RSS 合計** | **約 3.41 GB** |
+| Index（N-gram マップ + ポスティングリスト） | 約 {{ benchmark.memory.indexMb }} MB |
+| DocumentStore + テキストストア | 約 {{ benchmark.memory.documentsGb }} GB |
+| **RSS 合計** | **約 {{ benchmark.memory.processRssGb }} GB** |
 
 サーバーは `verify_text: off` でも正規化テキストを保持します。ハイライトをクエリごとに指定できるためです。`verify_text` が制御するのは後段の照合であり、テキストの保存ではありません。容量見積もりの方法は [FAQ](/ja/faq#mygramdb-に必要なメモリ量は) を参照してください。
 

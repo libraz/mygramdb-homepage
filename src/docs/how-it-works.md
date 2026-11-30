@@ -7,6 +7,10 @@ head:
       content: n-gram indexing, posting list compression, Roaring bitmap, full-text search pipeline, cache invalidation, verify_text, MygramDB internals
 ---
 
+<script setup>
+import benchmark, { rowsEn, consistencyCount } from '../data/benchmark'
+</script>
+
 # How It Works
 
 ::: info Reading this the first time
@@ -110,11 +114,11 @@ A **false positive** is a document that survived the n-gram intersection but doe
 | "quantum mechanics" | Yes | Yes |
 | "quantify antum" | Yes (`qu`, `ua` from "quantify"; `an`, `nt`, `tu`, `um` from "antum") | No |
 
-Without verification, the query `"quantum"` on 1.1M Wikipedia articles returns every document that contains all six bi-grams, including the false positives. With `verify_text: all`, the normalized query is checked as a substring of each candidate's normalized text, leaving 1,961 matches. MySQL FULLTEXT returned the same count for this tested query; `verify_text` does not promise MySQL FULLTEXT semantics for all queries.
+Without verification, the query `"quantum"` on {{ rowsEn(benchmark.run.datasetRows) }} Wikipedia articles returns every document that contains all six bi-grams, including the false positives. With `verify_text: all`, the normalized query is checked as a substring of each candidate's normalized text, leaving {{ consistencyCount('quantum')?.toLocaleString() }} matches. MySQL FULLTEXT returned the same count for this tested query; `verify_text` does not promise MySQL FULLTEXT semantics for all queries.
 
 MygramDB retains normalized text in memory for features such as highlighting. When `verify_text` applies to a query, each candidate's stored text is checked for an actual substring match after the posting list intersection. False positives are discarded.
 
-The [published benchmark](/benchmarks) measured about 1.78 GB for the document and text stores together on 1.1M articles. `verify_text` controls candidate checking, not whether this text is stored. Three modes are available:
+The [published benchmark](/benchmarks) measured about {{ benchmark.memory.documentsGb }} GB for the document and text stores together on {{ rowsEn(benchmark.run.datasetRows) }} articles. `verify_text` controls candidate checking, not whether this text is stored. Three modes are available:
 
 - `off` (default) -- No post-filter verification; stored text remains available for highlighting.
 - `ascii` -- Verifies only ASCII-only queries against stored text.

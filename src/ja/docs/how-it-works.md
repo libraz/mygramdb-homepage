@@ -7,6 +7,10 @@ head:
       content: N-gram インデックス, ポスティングリスト 圧縮, Roaring ビットマップ, 全文検索 パイプライン, キャッシュ 無効化, verify_text, MygramDB 仕組み
 ---
 
+<script setup>
+import benchmark, { rowsJa, consistencyCount } from '../../data/benchmark'
+</script>
+
 # 仕組み
 
 MygramDB は N-gram インデックスを中心に構築されたインメモリ全文検索エンジンです。このページでは、テキストのインデックス方法、検索の実行過程、キャッシュの整合性維持について解説します。
@@ -110,11 +114,11 @@ N-gram インデックスによる検索は、本質的に近似です。`"quant
 | "quantum mechanics" | はい | はい |
 | "quantify antum" | はい（`qu`, `ua` は"quantify"から、`an`, `nt`, `tu`, `um` は"antum"から） | いいえ |
 
-照合しない場合、110万件の Wikipedia 記事に対する `"quantum"` クエリは、6つのバイグラムをすべて含むドキュメントを、偽陽性も含めてすべて返します。`verify_text: all` を有効にすると、保存済みの正規化テキストとの部分文字列照合で 1,961件まで絞り込まれます。このクエリでは MySQL FULLTEXT と同じ件数でしたが、すべてのクエリで同じ意味論になるとは限りません。
+照合しない場合、{{ rowsJa(benchmark.run.datasetRows) }}件の Wikipedia 記事に対する `"quantum"` クエリは、6つのバイグラムをすべて含むドキュメントを、偽陽性も含めてすべて返します。`verify_text: all` を有効にすると、保存済みの正規化テキストとの部分文字列照合で {{ consistencyCount('quantum')?.toLocaleString() }} 件まで絞り込まれます。このクエリでは MySQL FULLTEXT と同じ件数でしたが、すべてのクエリで同じ意味論になるとは限りません。
 
 MygramDB は、ハイライトなどの機能のために正規化テキストをメモリに保持します。`verify_text` がクエリに適用される場合は、ポスティングリストの積集合で得た各候補を保存済みテキストと照合し、偽陽性を破棄します。
 
-[公開ベンチマーク](/ja/benchmarks)では、110 万件の記事のドキュメントストアとテキストストアの合計が約 1.78 GB でした。`verify_text` が制御するのは候補の照合であり、テキストの保存ではありません。モードは次の 3つです。
+[公開ベンチマーク](/ja/benchmarks)では、{{ rowsJa(benchmark.run.datasetRows) }}件の記事のドキュメントストアとテキストストアの合計が約 {{ benchmark.memory.documentsGb }} GB でした。`verify_text` が制御するのは候補の照合であり、テキストの保存ではありません。モードは次の 3つです。
 
 - `off`（デフォルト） -- 後段の照合なし。保存済みテキストはハイライトに利用できます。
 - `ascii` -- ASCII のみのクエリを、保存済みテキストと照合して検証します。

@@ -3,6 +3,8 @@
     "mygramdbVersion": "1.10.0",
     "mysqlVersion": "8.4.11",
     "datasetRows": 1100000,
+    "datasetEnglishRows": 1000000,
+    "datasetJapaneseRows": 100000,
     "datasetDescription": "1M English and 100K Japanese Wikipedia articles",
     "averageCharacters": 666,
     "verifyText": "all",
