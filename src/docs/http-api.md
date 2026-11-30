@@ -54,22 +54,23 @@ Starting a second instance with the same HTTP bind address and port fails with `
 **CORS** is the browser mechanism that permits a page to call an API on another domain. Server-to-server traffic does not need it. Enable it only when a browser calls MygramDB directly, and restrict it to a trusted origin.
 :::
 
-## API Endpoints
+## Endpoint Overview
 
-| Route | Purpose | Admin token (`api.admin_token`) |
-|-------|---------|---------------------------------|
-| `POST /tables/{identity}/search` | Full-text search | Not used |
-| `POST /tables/{identity}/count` | Count matches | Not used |
-| `POST /tables/{identity}/facet` | Facet buckets for a column | Not used |
-| `GET /tables/{identity}/{primary_key}` | Fetch one document | Not used |
-| `POST /optimize` | Compact posting lists | Required |
-| `GET /info` | Statistics as JSON | Not used |
-| `GET /metrics` | Prometheus metrics | Optional; needed for replication metrics |
-| `GET /health`, `GET /health/live` | Load balancer check, liveness probe | Not used |
-| `GET /health/ready` | Readiness probe | Optional; needed for replication error counters |
-| `GET /health/detail` | Detailed monitoring snapshot | Optional; needed for replication details |
-| `GET /config` | Redacted configuration summary | Required |
-| `GET /replication/status` | MySQL replication status | Required |
+| Method | Path | Purpose | Admin token (`api.admin_token`) | Details |
+|--------|------|---------|---------------------------------|---------|
+| POST | `/tables/{identity}/search` | Full-text search | Not used | [POST /tables/{identity}/search](#post-tables-identity-search) |
+| POST | `/tables/{identity}/count` | Count matches | Not used | [POST /tables/{identity}/count](#post-tables-identity-count) |
+| POST | `/tables/{identity}/facet` | Facet buckets for a column | Not used | [POST /tables/{identity}/facet](#post-tables-identity-facet) |
+| GET | `/tables/{identity}/{primary_key}` | Fetch one document | Not used | [GET /tables/{identity}/{primary_key}](#get-tables-identity) |
+| GET | `/info` | Statistics as JSON | Not used | [GET /info](#get-info) |
+| GET | `/metrics` | Prometheus metrics | Optional; needed for replication metrics | [GET /metrics](#get-metrics) |
+| GET | `/health` | Load balancer check | Not used | [GET /health](#get-health) |
+| GET | `/health/live` | Liveness probe | Not used | [GET /health/live](#get-health-live) |
+| GET | `/health/ready` | Readiness probe | Optional; needed for replication error counters | [GET /health/ready](#get-health-ready) |
+| GET | `/health/detail` | Detailed monitoring snapshot | Optional; needed for replication details | [GET /health/detail](#get-health-detail) |
+| POST | `/optimize` | Compact posting lists | Required | [POST /optimize](#post-optimize) |
+| GET | `/config` | Redacted configuration summary | Required | [GET /config](#get-config) |
+| GET | `/replication/status` | MySQL replication status | Required | [GET /replication/status](#get-replication-status) |
 
 "Required" and "Optional" apply only when `api.admin_token` is non-empty; without a token these routes are open. Every route is subject to the `network.allow_cidrs` allowlist. For HTTP, that check runs after the request headers are parsed and before the body is read. A denied peer receives `403` without its body being read, but occupies a connection slot until the check. The allowlist is not an HTTP socket-accept filter.
 
@@ -86,6 +87,12 @@ The legacy `/{table}/search`, `/{table}/count`, and `/{table}/{primary_key}` rou
 Paths are percent-decoded before routing. The document GET route is dispatched manually, so decoded paths longer than 256 bytes still reach the handler (subject to the URI limit); a `%2F` in a primary key is available as `/`.
 
 POST request settings belong in the JSON body; query-string parameters are ignored. JSON bodies with invalid syntax or more than 32 nested arrays/objects return `400 Bad Request` with `error_code: 3000`. `HEAD` requests use the corresponding `GET` handler.
+
+The HTTP API exposes search, count, document lookup, health, metrics, replication status, redacted configuration inspection, and `POST /optimize`. `SET`, `SHOW VARIABLES`, `SYNC`, and `DUMP` remain TCP/CLI commands and have no HTTP route.
+
+## Search and Read Endpoints
+
+These routes operate on one table, addressed by `{identity}`. They share the table checks described under [Error Handling](#error-handling).
 
 ### POST /tables/{identity}/search
 
@@ -124,7 +131,14 @@ Content-Type: application/json
 
 `api.default_limit` accepts 5 to 1000. A request `limit` must be an integer between 1 and 1000: a value above 1000 returns `400 Bad Request` with `error_code: 3000`, and a non-integer or a value below 1 returns `error_code: 3008`. An `offset` that is not an integer from 0 to 4294967295 returns `error_code: 3009`.
 
-Omit `sort.column` to sort by the primary key. `order` is `"ASC"` or `"DESC"` (case-insensitive) and defaults to `DESC`. To sort by a named column, provide that column; for example, `{ "sort": { "column": "created_at", "order": "DESC" } }`. The named column is either a filter column or the primary-key column.
+**Sort Configuration:**
+
+| Field | Type | Required | Default | Meaning |
+|-------|------|----------|---------|---------|
+| `column` | string | No | Primary key | Column to sort by: `_score`, a filter column, or the primary-key column |
+| `order` | string | No | `DESC` | `"ASC"` or `"DESC"` (case-insensitive) |
+
+For example, `{ "sort": { "column": "created_at", "order": "DESC" } }` sorts by a named column.
 
 A `q` that is present but empty, or made only of Unicode whitespace, is rejected (see the error example below). Omit the field to search without text.
 
@@ -188,6 +202,15 @@ To test whether a column is present, use `IS NULL` or `IS NOT NULL` without a `v
 
 The operator is case-insensitive and takes exactly one space between the words and none around them. `"IS  NULL"`, `" IS NULL"`, and `"ISNULL"` return `3006` with `Invalid filter operator: <op>`. Any `value` key alongside these operators, including `null`, returns `3006` with `Filter operator IS NULL does not take a value for column: <col>` (`IS NOT NULL` in the message for that operator). Any other operator without `value` returns `3006` with `Missing filter value for column: <col>`. `IS NULL` matches rows with no stored value for the column, including a value that could not be converted to the column's type at load time; `IS NOT NULL` matches the rest. On a name that is not a configured filter column, `IS NULL` matches every row and `IS NOT NULL` none. The filter clause shared with TCP is described in [Query Syntax](/docs/query-syntax).
 
+Filter condition forms:
+
+| Form | Fields | Meaning |
+|------|--------|---------|
+| `"col": <scalar>` | none | Equality (`EQ`) |
+| `"col": { "op": "...", "value": ... }` | `op` (string, default `EQ`), `value` (scalar) | Comparison with `EQ`, `NE`, `GT`, `GTE`, `LT`, `LTE`; `value` is required |
+| `"col": { "op": "IS NULL" }` | `op` only | Column has no stored value |
+| `"col": { "op": "IS NOT NULL" }` | `op` only | Column has a stored value |
+
 Limits on `filters`:
 
 | Rule | Limit | Error |
@@ -226,6 +249,18 @@ Boolean mode uses the same Unicode whitespace tokenizer as the TCP API. For exam
   ]
 }
 ```
+
+**Response Fields:**
+
+| Field | Type | Presence | Meaning |
+|-------|------|----------|---------|
+| `count` | integer | Always | Total number of matches before pagination (or the top-N total when that optimization applied) |
+| `limit` | integer | Always | Effective `limit` |
+| `offset` | integer | Always | Effective `offset` |
+| `results` | array | Always | Matching documents; can be shorter than `limit` even when `count` is larger, because documents that fail to load are skipped |
+| `results[].primary_key` | string | Always | Primary key of the document |
+| `results[].filters` | object | Only when the document has at least one filter value | Filter column values; a missing value is `null` |
+| `results[].highlight` | string | Only when the request carried `highlight` | Snippet; `""` when the document has no stored text |
 
 **Error Response (400 Bad Request), for an empty or whitespace-only `q`:**
 
@@ -277,7 +312,17 @@ Content-Type: application/json
 
 ### POST /tables/{identity}/count
 
-Count documents matching a full-text query and optional filters. `q`, `mode`, and `filters` behave as on `/search`; without `q`, the count covers every indexed row that passes `filters`. COUNT returns only the total count: `limit`, `offset`, `sort`, `highlight`, and `fuzzy` are search-only features and are rejected on this endpoint with `400` and `error_code: 3000`.
+Count documents matching a full-text query and optional filters. COUNT returns only the total count.
+
+**Request Body Parameters:**
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `q` | string | No | Search text, as on `/search`. When absent, the count covers every indexed row that passes `filters` |
+| `mode` | string | No | `"literal"` (default) or `"boolean"`, as on `/search` |
+| `filters` | object | No | Filter conditions, as on `/search` |
+
+`limit`, `offset`, `sort`, `highlight`, and `fuzzy` are search-only features and are rejected on this endpoint with `400` and `error_code: 3000`.
 
 **Request:**
 
@@ -350,29 +395,14 @@ Content-Type: application/json
 }
 ```
 
-`count` is the number of facet entries returned on this page. `total_count` is the number of distinct facet values before `limit` and `offset`; use it to calculate pagination.
+**Response Fields:**
 
-### HTTP Surface
-
-The HTTP API exposes search, count, document lookup, health, metrics, replication status, redacted configuration inspection, and `POST /optimize`. `SET`, `SHOW VARIABLES`, `SYNC`, and `DUMP` remain TCP/CLI commands and have no HTTP route.
-
-### POST /optimize
-
-Compacts posting lists for one table or every configured table. Send a JSON object with an optional qualified `table` name; an empty object optimizes every table.
-
-```http
-POST /optimize HTTP/1.1
-Content-Type: application/json
-Authorization: Bearer <token>
-
-{"table":"app_db.articles"}
-```
-
-`Content-Type` must be `application/json`. When `api.admin_token` is non-empty, this endpoint requires an exact `Authorization: Bearer <token>` header. Without it, the endpoint returns `401` with `WWW-Authenticate: Bearer` and `error_code: 7`. The token comparison is constant-time.
-
-Only `GET /config`, `GET /replication/status`, and `POST /optimize` use the token as an admission requirement. `GET /health/ready`, `GET /health/detail`, and `GET /metrics` check the same credential to decide whether to reveal protected replication data, but stay open to everyone.
-
-Successful requests return `200` with `{ "status": "ok", "result": "OPTIMIZED ..." }`. The body accepts only `table`; an unknown field or a non-string table is a `400` request error.
+| Field | Type | Meaning |
+|-------|------|---------|
+| `column` | string | The facet column |
+| `count` | integer | Number of facet entries returned on this page |
+| `total_count` | integer | Number of distinct facet values before `limit` and `offset`; use it to calculate pagination |
+| `facets` | array | Entries of `{ "value": ..., "count": ... }`, one per distinct value with its count |
 
 ### GET /tables/{identity}/{primary_key}
 
@@ -396,7 +426,12 @@ GET /tables/app_db.threads/thread_12345 HTTP/1.1
 }
 ```
 
-The response contains the primary key and configured filter fields. It does not include the original document text or a highlighted snippet; request `highlight` on `POST /tables/{identity}/search` when you need snippets.
+| Field | Type | Presence | Meaning |
+|-------|------|----------|---------|
+| `primary_key` | string | Always | Primary key of the document |
+| `filters` | object | Omitted when the document has no filter values | Configured filter fields |
+
+The response does not include the original document text or a highlighted snippet; request `highlight` on `POST /tables/{identity}/search` when you need snippets.
 
 **Error Response (404 Not Found):**
 
@@ -414,6 +449,10 @@ Other errors:
 | 404 | 4007 | The table identity cannot be resolved, including a bare name under a multi-database configuration |
 | 503 | 6028 | The server is loading a dump |
 | 503 | 6029 | The table is synchronizing, or has no initial data yet |
+
+## Health and Monitoring Endpoints
+
+Statistics, metrics, and probes. `/health`, `/health/live`, and `/health/ready` are not rate limited.
 
 ### GET /info
 
@@ -465,7 +504,7 @@ GET /info HTTP/1.1
     "roaring_bitmap_lists": 300000
   },
   "tables": {
-    "products": {
+    "app.products": {
       "documents": 500000,
       "terms": 800000,
       "postings": 2500000,
@@ -473,7 +512,7 @@ GET /info HTTP/1.1
       "memory_bytes": 262144000,
       "memory_human": "250.00 MB"
     },
-    "users": {
+    "app.users": {
       "documents": 500000,
       "terms": 700000,
       "postings": 2500000,
@@ -487,47 +526,52 @@ GET /info HTTP/1.1
 
 **Response Fields:**
 
-| Field | Description |
-|-------|-------------|
-| `server` | Server name (MygramDB) |
-| `version` | Server version |
-| `uptime_seconds` | Server uptime in seconds |
-| `total_requests` | Total number of requests processed |
-| `total_commands_processed` | Total number of commands processed |
-| **Memory (Application)** | |
-| `memory.used_memory_bytes` | Current memory usage in bytes (index + documents) |
-| `memory.used_memory_human` | Human-readable current memory usage |
-| `memory.peak_memory_bytes` | Peak memory usage in bytes |
-| `memory.peak_memory_human` | Human-readable peak memory usage |
-| `memory.used_memory_index` | Memory used by index |
-| `memory.used_memory_documents` | Memory used by document store |
-| **Memory (System)** | |
-| `memory.total_system_memory` | Total physical RAM in bytes |
-| `memory.total_system_memory_human` | Human-readable total system memory |
-| `memory.available_system_memory` | Available physical RAM in bytes |
-| `memory.available_system_memory_human` | Human-readable available memory |
-| `memory.system_memory_usage_ratio` | System-wide memory usage (0.0-1.0) |
-| **Memory (Process)** | |
-| `memory.process_rss` | Process RSS (physical memory used) in bytes |
-| `memory.process_rss_human` | Human-readable process RSS |
-| `memory.process_rss_peak` | Peak RSS since process start in bytes |
-| `memory.process_rss_peak_human` | Human-readable peak RSS |
-| **Memory (Health)** | |
-| `memory.memory_health` | Memory health status (HEALTHY/WARNING/CRITICAL/UNKNOWN) |
-| **Index (Aggregated)** | |
-| `index.total_documents` | Total number of documents across all tables |
-| `index.total_terms` | Total number of unique terms |
-| `index.total_postings` | Total number of postings |
-| `index.avg_postings_per_term` | Average postings per term |
-| `index.delta_encoded_lists` | Number of posting lists using delta encoding |
-| `index.roaring_bitmap_lists` | Number of posting lists using Roaring Bitmaps |
-| **Tables (Per-table)** | |
-| `tables.<name>.documents` | Number of documents in table |
-| `tables.<name>.terms` | Number of terms in table |
-| `tables.<name>.postings` | Number of postings in table |
-| `tables.<name>.ngram_size` | N-gram size for table |
-| `tables.<name>.memory_bytes` | Memory usage for table in bytes |
-| `tables.<name>.memory_human` | Human-readable memory usage for table |
+| Field | Type | Description |
+|-------|------|-------------|
+| `server` | string | Server name (MygramDB) |
+| `version` | string | Server version |
+| `uptime_seconds` | integer | Server uptime in seconds |
+| `total_requests` | integer | Total number of requests processed |
+| `total_commands_processed` | integer | Total number of commands processed |
+| **Memory (Application)** | | |
+| `memory.used_memory_bytes` | integer | Current memory usage in bytes (index + documents) |
+| `memory.used_memory_human` | string | Human-readable current memory usage |
+| `memory.peak_memory_bytes` | integer | Peak memory usage in bytes |
+| `memory.peak_memory_human` | string | Human-readable peak memory usage |
+| `memory.used_memory_index` | string | Memory used by index |
+| `memory.used_memory_documents` | string | Memory used by document store |
+| **Memory (System)** | | |
+| `memory.total_system_memory` | integer | Total physical RAM in bytes |
+| `memory.total_system_memory_human` | string | Human-readable total system memory |
+| `memory.available_system_memory` | integer | Available physical RAM in bytes |
+| `memory.available_system_memory_human` | string | Human-readable available memory |
+| `memory.system_memory_usage_ratio` | number | System-wide memory usage (0.0-1.0) |
+| **Memory (Process)** | | |
+| `memory.process_rss` | integer | Process RSS (physical memory used) in bytes |
+| `memory.process_rss_human` | string | Human-readable process RSS |
+| `memory.process_rss_peak` | integer | Peak RSS since process start in bytes |
+| `memory.process_rss_peak_human` | string | Human-readable peak RSS |
+| **Memory (Health)** | | |
+| `memory.memory_health` | string | Memory health status (HEALTHY/WARNING/CRITICAL/UNKNOWN) |
+| **Index (Aggregated)** | | |
+| `index.total_documents` | integer | Total number of documents across all tables |
+| `index.total_terms` | integer | Total number of unique terms |
+| `index.total_postings` | integer | Total number of postings |
+| `index.avg_postings_per_term` | number | Average postings per term |
+| `index.delta_encoded_lists` | integer | Number of posting lists using delta encoding |
+| `index.roaring_bitmap_lists` | integer | Number of posting lists using Roaring Bitmaps |
+| **Tables (Per-table)** | | |
+| `tables.<name>.documents` | integer | Number of documents in table |
+| `tables.<name>.terms` | integer | Number of terms in table |
+| `tables.<name>.postings` | integer | Number of postings in table |
+| `tables.<name>.ngram_size` | integer | N-gram size for table |
+| `tables.<name>.memory_bytes` | integer | Memory usage for table in bytes |
+| `tables.<name>.memory_human` | string | Human-readable memory usage for table |
+| `cache` | object | Read-only query cache statistics; exactly `{"enabled": false}` when the cache is disabled |
+
+`tables` is keyed by each table's `<database>.<table>` identity. A table whose statistics are not available yet is left out.
+
+Some fields appear only when the server can read them: the system memory fields (`total_system_memory` through `system_memory_usage_ratio`), the `process_rss*` fields, and `index.avg_postings_per_term`, which requires at least one term.
 
 **Memory Health Status:**
 
@@ -661,6 +705,11 @@ GET /health HTTP/1.1
 }
 ```
 
+| Field | Type | Meaning |
+|-------|------|---------|
+| `status` | string | Always `"ok"` |
+| `timestamp` | integer | Unix seconds |
+
 ### GET /health/live
 
 Liveness probe. Returns `200 OK` while the HTTP server process is running, even if the node is still loading or replication is degraded.
@@ -668,6 +717,11 @@ Liveness probe. Returns `200 OK` while the HTTP server process is running, even 
 ```json
 { "status": "alive", "timestamp": 1699000000 }
 ```
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `status` | string | Always `"alive"` |
+| `timestamp` | integer | Unix seconds |
 
 ### GET /health/ready
 
@@ -698,7 +752,25 @@ Otherwise it returns `503 Service Unavailable`. Table read routes (`search`, `co
 }
 ```
 
-`loading`, `data_initialized`, `status` (`"ready"` or `"not_ready"`), and `timestamp` (Unix seconds) are always present. The `replication_*` fields appear only in MySQL builds with replication configured; [the route specification](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#get-healthready) lists them. `replication_crc_errors` and `replication_schema_incompatible` additionally require accepted admin credentials.
+| Field | Type | Presence | Meaning |
+|-------|------|----------|---------|
+| `loading` | boolean | Always | A dump load is in progress |
+| `data_initialized` | boolean | Always | Initial data is loaded for every configured table |
+| `status` | string | Always | `"ready"` or `"not_ready"` |
+| `timestamp` | integer | Always | Unix seconds |
+| `reason` | string | Only when `status` is `"not_ready"` | Fixed description of the first condition that applies (see below) |
+| `sync_in_progress` | boolean | MySQL builds with replication configured | A `SYNC` is running |
+| `replication_running` | boolean | MySQL builds with replication configured | Replication is available; stays `true` while it is starting or paused for a dump or `SYNC` |
+| `replication_starting` | boolean | MySQL builds with replication configured | Replication is starting |
+| `replication_paused_for_dump` | boolean | MySQL builds with replication configured | Replication is paused for a dump |
+| `replication_last_error` | string | MySQL builds with replication configured | Description of the last error code, or `""` |
+| `replication_last_error_code` | integer | MySQL builds with replication configured | Last error code, `0` when none |
+| `replication_last_applied_unixtime` | integer | MySQL builds with replication configured | Unix time of the last applied event |
+| `replication_seconds_since_last_applied` | integer | MySQL builds with replication configured | Seconds since the last applied event |
+| `replication_crc_errors` | integer | MySQL builds with replication configured, and accepted admin credentials | CRC error count |
+| `replication_schema_incompatible` | boolean | MySQL builds with replication configured, and accepted admin credentials | Replication stopped because of an incompatible schema |
+
+The [route specification](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#get-healthready) lists the `replication_*` fields.
 
 When `status` is `"not_ready"`, the body also carries `reason`, a fixed description of the first condition that applies. A table that is still waiting for its first data load reports one of these, ahead of any replication reason:
 
@@ -730,6 +802,34 @@ Detailed monitoring snapshot. Returns `200 OK` with `"status": "healthy"` or `"s
 The route is open, but when `api.admin_token` is configured it omits `current_gtid`, `processed_events`, `queue_size`, `crc_errors`, and `schema_incompatible` unless the request has a valid `Authorization: Bearer <token>` header. `/health/ready` likewise omits `replication_crc_errors` and `replication_schema_incompatible` without accepted admin credentials.
 
 `/health/ready` and `/health/detail` expose a description of the replication error code instead of raw MySQL error text. During `SYNC`, the binlog component reports a sync pause separately from a disconnected replication state. Every HTTP route, including `/health`, `/health/live`, and `/health/ready`, is subject to the CIDR allowlist.
+
+## Administrative Endpoints
+
+These routes require the admin token when `api.admin_token` is non-empty. Only `GET /config`, `GET /replication/status`, and `POST /optimize` use the token as an admission requirement. `GET /health/ready`, `GET /health/detail`, and `GET /metrics` check the same credential to decide whether to reveal protected replication data, but stay open to everyone.
+
+### POST /optimize
+
+Compacts posting lists for one table or every configured table. Send a JSON object with an optional qualified `table` name; an empty object optimizes every table.
+
+**Request Body Parameters:**
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `table` | string | No | Qualified table name to optimize. When absent, every configured table is optimized |
+
+The body accepts only `table`; an unknown field or a non-string table is a `400` request error.
+
+```http
+POST /optimize HTTP/1.1
+Content-Type: application/json
+Authorization: Bearer <token>
+
+{"table":"app_db.articles"}
+```
+
+`Content-Type` must be `application/json`. When `api.admin_token` is non-empty, this endpoint requires an exact `Authorization: Bearer <token>` header. Without it, the endpoint returns `401` with `WWW-Authenticate: Bearer` and `error_code: 7`. The token comparison is constant-time.
+
+Successful requests return `200` with `{ "status": "ok", "result": "OPTIMIZED ..." }`.
 
 ### GET /config
 
@@ -771,6 +871,19 @@ When `api.admin_token` is non-empty, `/config` requires an exact `Authorization:
 }
 ```
 
+| Field | Type | Meaning |
+|-------|------|---------|
+| `mysql.configured` | boolean | A MySQL source is configured |
+| `mysql.database_defined` | boolean | A database is defined |
+| `api.tcp.enabled` | boolean | Always `true` |
+| `api.http.enabled` | boolean | The HTTP server is enabled |
+| `api.http.cors_enabled` | boolean | CORS is enabled |
+| `network.allow_cidrs_configured` | boolean | `network.allow_cidrs` is configured |
+| `replication.enable` | boolean | Replication is enabled |
+| `notes` | string | Fixed note that sensitive values are redacted |
+
+No credential, bind address, or port value is exposed.
+
 ### GET /replication/status
 
 MySQL replication status (requires replication enabled).
@@ -801,6 +914,20 @@ When `api.admin_token` is non-empty, `/replication/status` has the same bearer-t
   "seconds_since_last_applied": 2
 }
 ```
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `enabled` | boolean | Whether replication is running (not whether it is configured) |
+| `status` | string | `"running"`, `"stopped"`, or `"failed"` |
+| `current_gtid` | string | Current GTID position |
+| `processed_events` | integer | Number of processed binlog events |
+| `queue_size` | integer | Events waiting in the queue |
+| `crc_errors` | integer | CRC error count |
+| `schema_incompatible` | boolean | Replication stopped because of an incompatible schema |
+| `last_error_code` | integer | Last error code, `0` when none |
+| `last_error` | string | The reader's own error text, which is MySQL's message; this route is the only place it is exposed |
+| `last_applied_unixtime` | integer | Unix time of the last applied event |
+| `seconds_since_last_applied` | integer | Seconds since the last applied event |
 
 **Response when replication is not configured in a MySQL-enabled build (200 OK):**
 
@@ -1009,5 +1136,6 @@ The HTTP API has four endpoints for monitoring:
 ## See Also
 
 - [Query Guide](/docs/queries) - Search query syntax
-- [Protocol Reference](/docs/protocol) - Full TCP command reference
+- [Protocol Reference](/docs/protocol) - TCP query commands
+- [Administrative Commands](/docs/admin-commands) - TCP-only administrative commands
 - [Configuration Guide](/docs/configuration) - Server configuration

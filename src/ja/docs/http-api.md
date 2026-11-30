@@ -54,22 +54,23 @@ api:
 **CORS** はブラウザが別ドメインの API を呼ぶための仕組みです。サーバー間通信では通常不要です。ブラウザから直接 MygramDB を呼ぶ場合だけ、信頼できる Origin に限定して有効化してください。
 :::
 
-## API エンドポイント
+## エンドポイント一覧
 
-| ルート | 用途 | 管理トークン（`api.admin_token`） |
-|--------|------|------------------------------------|
-| `POST /tables/{identity}/search` | 全文検索 | 使用しない |
-| `POST /tables/{identity}/count` | 一致件数のカウント | 使用しない |
-| `POST /tables/{identity}/facet` | カラムのファセットバケット | 使用しない |
-| `GET /tables/{identity}/{primary_key}` | ドキュメントを 1件取得 | 使用しない |
-| `POST /optimize` | ポスティングリストの最適化 | 必須 |
-| `GET /info` | JSON 形式の統計 | 使用しない |
-| `GET /metrics` | Prometheus メトリクス | 任意（レプリケーションメトリクスの取得に必要） |
-| `GET /health`、`GET /health/live` | ロードバランサー用チェック、ライブネスプローブ | 使用しない |
-| `GET /health/ready` | レディネスプローブ | 任意（レプリケーションのエラーカウンタの取得に必要） |
-| `GET /health/detail` | 詳細な監視スナップショット | 任意（レプリケーションの詳細の取得に必要） |
-| `GET /config` | 機密値を伏せた設定サマリ | 必須 |
-| `GET /replication/status` | MySQL レプリケーションステータス | 必須 |
+| メソッド | パス | 用途 | 管理トークン（`api.admin_token`） | 詳細 |
+|----------|------|------|------------------------------------|------|
+| POST | `/tables/{identity}/search` | 全文検索 | 使用しない | [POST /tables/{identity}/search](#post-tables-identity-search) |
+| POST | `/tables/{identity}/count` | 一致件数のカウント | 使用しない | [POST /tables/{identity}/count](#post-tables-identity-count) |
+| POST | `/tables/{identity}/facet` | カラムのファセットバケット | 使用しない | [POST /tables/{identity}/facet](#post-tables-identity-facet) |
+| GET | `/tables/{identity}/{primary_key}` | ドキュメントを 1件取得 | 使用しない | [GET /tables/{identity}/{primary_key}](#get-tables-identity) |
+| GET | `/info` | JSON 形式の統計 | 使用しない | [GET /info](#get-info) |
+| GET | `/metrics` | Prometheus メトリクス | 任意（レプリケーションメトリクスの取得に必要） | [GET /metrics](#get-metrics) |
+| GET | `/health` | ロードバランサー用チェック | 使用しない | [GET /health](#get-health) |
+| GET | `/health/live` | ライブネスプローブ | 使用しない | [GET /health/live](#get-health-live) |
+| GET | `/health/ready` | レディネスプローブ | 任意（レプリケーションのエラーカウンタの取得に必要） | [GET /health/ready](#get-health-ready) |
+| GET | `/health/detail` | 詳細な監視スナップショット | 任意（レプリケーションの詳細の取得に必要） | [GET /health/detail](#get-health-detail) |
+| POST | `/optimize` | ポスティングリストの最適化 | 必須 | [POST /optimize](#post-optimize) |
+| GET | `/config` | 機密値を伏せた設定サマリ | 必須 | [GET /config](#get-config) |
+| GET | `/replication/status` | MySQL レプリケーションステータス | 必須 | [GET /replication/status](#get-replication-status) |
 
 「必須」と「任意」は `api.admin_token` が空でない場合にだけ当てはまります。トークンがなければ、これらのルートは公開されます。すべてのルートが `network.allow_cidrs` の許可リストの対象です。HTTP ではこの確認が、リクエストヘッダーの解析後、本文の読み取り前に行われます。許可されない接続元には本文を読まずに `403` を返しますが、確認が済むまでは接続枠を使用します。HTTP ソケットを受け付ける時点で拒否する仕組みではありません。
 
@@ -86,6 +87,12 @@ v1.7.0 で旧ルートの `/{table}/search`、`/{table}/count`、`/{table}/{prim
 パスはルーティング前にパーセントデコードされます。ドキュメント GET ルートは手動でディスパッチするため、デコード後のパスが 256 バイトを超えても（URI の上限までは）ハンドラーに到達します。主キーの `%2F` は `/` として利用できます。
 
 POST の設定は JSON 本文に指定してください。クエリ文字列のパラメータは無視されます。不正な JSON 構文、または配列・オブジェクトの入れ子が 32 階層を超える JSON 本文は、`error_code: 3000` を含む `400 Bad Request` になります。`HEAD` リクエストは対応する `GET` ハンドラーで処理します。
+
+HTTP API は検索、カウント、ドキュメント取得、ヘルス、メトリクス、レプリケーションステータス、機密値を伏せた設定の参照、`POST /optimize` を公開します。`SET`、`SHOW VARIABLES`、`SYNC`、`DUMP` は TCP/CLI コマンドであり、HTTP ルートはありません。
+
+## 検索・読み取りエンドポイント
+
+これらのルートは、`{identity}` で指定した 1つのテーブルを対象にします。テーブルに対するチェックは[エラーハンドリング](#%E3%82%A8%E3%83%A9%E3%83%BC%E3%83%8F%E3%83%B3%E3%83%88%E3%82%99%E3%83%AA%E3%83%B3%E3%82%AF%E3%82%99)で説明しています。
 
 ### POST /tables/{identity}/search
 
@@ -124,7 +131,14 @@ Content-Type: application/json
 
 `api.default_limit` には 5 から 1000 を指定できます。リクエストの `limit` は 1 から 1000 の整数で指定します。1000 を超える値は `400 Bad Request` と `error_code: 3000` になり、整数以外の値と 1 未満の値は `error_code: 3008` で拒否されます。`offset` が 0 から 4294967295 の整数でない場合は `error_code: 3009` になります。
 
-`sort.column` を省略すると主キーでソートします。`order` は `"ASC"` または `"DESC"`（大文字小文字は区別しません）で、デフォルトは `DESC` です。カラム名を指定する場合は、たとえば `{ "sort": { "column": "created_at", "order": "DESC" } }` のように指定します。指定できるのはフィルタカラムか主キーのカラムです。
+**ソート設定:**
+
+| フィールド | 型 | 必須 | デフォルト | 説明 |
+|-----------|-----|------|-----------|------|
+| `column` | string | いいえ | 主キー | ソートするカラム。`_score`、フィルタカラム、主キーのカラムのいずれか |
+| `order` | string | いいえ | `DESC` | `"ASC"` または `"DESC"`（大文字小文字は区別しません） |
+
+カラム名を指定する場合は、たとえば `{ "sort": { "column": "created_at", "order": "DESC" } }` のように指定します。
 
 `q` を指定していて、中身が空または Unicode 空白だけの場合は拒否されます（下のエラー例を参照）。検索テキストなしで検索するときは、フィールド自体を省略してください。
 
@@ -188,6 +202,15 @@ HTTP では、デフォルトで `q` をリテラルな検索テキストとし�
 
 演算子は大文字小文字を区別せず、単語の間にはスペースをちょうど 1つ入れ、前後には入れません。`"IS  NULL"`、`" IS NULL"`、`"ISNULL"` は `3006` と `Invalid filter operator: <op>` を返します。これらの演算子に `value` キーを付けると、`null` であっても `3006` と `Filter operator IS NULL does not take a value for column: <col>` を返します（`IS NOT NULL` のときはメッセージ中の演算子名が `IS NOT NULL` になります）。それ以外の演算子で `value` がない場合は、`3006` と `Missing filter value for column: <col>` を返します。`IS NULL` は、そのカラムに保存された値がない行に一致します。ロード時にカラムの型へ変換できなかった値も含みます。`IS NOT NULL` は残りの行に一致します。設定済みのフィルタカラムではない名前に対しては、`IS NULL` がすべての行に、`IS NOT NULL` がどの行にも一致しません。TCP と共通のフィルタ句は[クエリ構文](/ja/docs/query-syntax)で説明しています。
 
+フィルタ条件の形式:
+
+| 形式 | フィールド | 意味 |
+|------|-----------|------|
+| `"col": <scalar>` | なし | 等価比較（`EQ`） |
+| `"col": { "op": "...", "value": ... }` | `op`（string、デフォルト `EQ`）、`value`（スカラー） | `EQ`、`NE`、`GT`、`GTE`、`LT`、`LTE` による比較。`value` は必須 |
+| `"col": { "op": "IS NULL" }` | `op` のみ | カラムに保存された値がない |
+| `"col": { "op": "IS NOT NULL" }` | `op` のみ | カラムに保存された値がある |
+
 `filters` の上限:
 
 | ルール | 上限 | エラー |
@@ -226,6 +249,18 @@ Boolean モードでは TCP API と同じ Unicode 空白のトークナイザー
   ]
 }
 ```
+
+**レスポンスフィールド:**
+
+| フィールド | 型 | 有無 | 説明 |
+|-----------|-----|------|------|
+| `count` | integer | 常に含まれる | ページネーション前の一致総数（上位 N 件の最適化が適用された場合はその総数） |
+| `limit` | integer | 常に含まれる | 実際に適用された `limit` |
+| `offset` | integer | 常に含まれる | 実際に適用された `offset` |
+| `results` | array | 常に含まれる | 一致したドキュメント。読み込みに失敗したドキュメントは除かれるため、`count` が `limit` より大きくても件数が `limit` より少ないことがあります |
+| `results[].primary_key` | string | 常に含まれる | ドキュメントの主キー |
+| `results[].filters` | object | ドキュメントにフィルタ値が 1つ以上ある場合だけ | フィルタカラムの値。値がない場合は `null` |
+| `results[].highlight` | string | リクエストに `highlight` を指定した場合だけ | スニペット。ドキュメントに保存されたテキストがない場合は `""` |
 
 **エラーレスポンス (400 Bad Request)（`q` が空、または空白だけの場合）:**
 
@@ -277,7 +312,17 @@ Content-Type: application/json
 
 ### POST /tables/{identity}/count
 
-全文クエリと任意のフィルタに一致するドキュメント数をカウントします。`q`、`mode`、`filters` の扱いは `/search` と同じで、`q` がない場合は `filters` を通過するインデックス済みの全行が対象になります。COUNT は合計件数のみを返します。`limit`、`offset`、`sort`、`highlight`、`fuzzy` は検索専用の機能であり、このエンドポイントでは `400` と `error_code: 3000` で拒否されます。
+全文クエリと任意のフィルタに一致するドキュメント数をカウントします。COUNT は合計件数のみを返します。
+
+**リクエストボディパラメータ:**
+
+| フィールド | 型 | 必須 | 説明 |
+|-----------|-----|------|------|
+| `q` | string | いいえ | 検索テキスト。扱いは `/search` と同じです。省略すると、`filters` を通過するインデックス済みの全行が対象になります |
+| `mode` | string | いいえ | `"literal"`（デフォルト）または `"boolean"`。`/search` と同じです |
+| `filters` | object | いいえ | フィルタ条件。`/search` と同じです |
+
+`limit`、`offset`、`sort`、`highlight`、`fuzzy` は検索専用の機能であり、このエンドポイントでは `400` と `error_code: 3000` で拒否されます。
 
 **リクエスト:**
 
@@ -350,29 +395,14 @@ Content-Type: application/json
 }
 ```
 
-`count` はこのページで返したファセット値の数です。`total_count` は `limit` と `offset` の適用前にある異なる値の総数です。ページ数の計算には `total_count` を使います。
+**レスポンスフィールド:**
 
-### HTTP API の公開範囲
-
-HTTP API は検索、カウント、ドキュメント取得、ヘルス、メトリクス、レプリケーションステータス、機密値を伏せた設定の参照、`POST /optimize` を公開します。`SET`、`SHOW VARIABLES`、`SYNC`、`DUMP` は TCP/CLI コマンドであり、HTTP ルートはありません。
-
-### POST /optimize
-
-1つのテーブル、または設定済みの全テーブルのポスティングリストを最適化します。JSON オブジェクトに任意の修飾済み `table` 名を指定します。空のオブジェクトは全テーブルを対象にします。
-
-```http
-POST /optimize HTTP/1.1
-Content-Type: application/json
-Authorization: Bearer <token>
-
-{"table":"app_db.articles"}
-```
-
-`Content-Type` は `application/json` でなければなりません。`api.admin_token` が空でない場合、このエンドポイントには正確な `Authorization: Bearer <token>` ヘッダーが必要です。ヘッダーがない、または一致しない場合は、`WWW-Authenticate: Bearer` と `error_code: 7` を含む `401` を返します。トークンは定数時間で比較します。
-
-トークンをアクセス許可の条件にする HTTP ルートは、`GET /config`、`GET /replication/status`、`POST /optimize` の 3つだけです。`GET /health/ready`、`GET /health/detail`、`GET /metrics` は同じ認証情報を確認し、保護されたレプリケーション情報を表示するかどうかを決めますが、ルート自体は誰にでも公開されています。
-
-成功時は `{ "status": "ok", "result": "OPTIMIZED ..." }` を含む `200` を返します。本文で受け付けるフィールドは `table` だけです。未知のフィールドまたは文字列以外のテーブル名は `400` のリクエストエラーになります。
+| フィールド | 型 | 説明 |
+|-----------|-----|------|
+| `column` | string | ファセットのカラム |
+| `count` | integer | このページで返したファセット値の数 |
+| `total_count` | integer | `limit` と `offset` の適用前にある異なる値の総数。ページ数の計算に使います |
+| `facets` | array | `{ "value": ..., "count": ... }` の配列。異なる値ごとに 1件で、その件数を持ちます |
 
 ### GET /tables/{identity}/{primary_key}
 
@@ -396,7 +426,12 @@ GET /tables/app_db.threads/thread_12345 HTTP/1.1
 }
 ```
 
-レスポンスには主キーと、設定済みのフィルタ値だけが含まれます。元のドキュメント本文やハイライト付きスニペットは返しません。スニペットが必要な場合は `POST /tables/{identity}/search` に `highlight` を指定してください。
+| フィールド | 型 | 有無 | 説明 |
+|-----------|-----|------|------|
+| `primary_key` | string | 常に含まれる | ドキュメントの主キー |
+| `filters` | object | ドキュメントにフィルタ値がない場合は省略 | 設定済みのフィルタ値 |
+
+元のドキュメント本文やハイライト付きスニペットは返しません。スニペットが必要な場合は `POST /tables/{identity}/search` に `highlight` を指定してください。
 
 **エラーレスポンス (404 Not Found):**
 
@@ -414,6 +449,10 @@ GET /tables/app_db.threads/thread_12345 HTTP/1.1
 | 404 | 4007 | テーブル識別子を解決できない（複数 DB 構成で修飾なしの名前を指定した場合を含む） |
 | 503 | 6028 | サーバーがダンプをロード中 |
 | 503 | 6029 | テーブルが同期中、またはまだ初期データがない |
+
+## ヘルス・監視エンドポイント
+
+統計、メトリクス、プローブです。`/health`、`/health/live`、`/health/ready` はレート制限の対象外です。
 
 ### GET /info
 
@@ -465,7 +504,7 @@ GET /info HTTP/1.1
     "roaring_bitmap_lists": 300000
   },
   "tables": {
-    "products": {
+    "app.products": {
       "documents": 500000,
       "terms": 800000,
       "postings": 2500000,
@@ -473,7 +512,7 @@ GET /info HTTP/1.1
       "memory_bytes": 262144000,
       "memory_human": "250.00 MB"
     },
-    "users": {
+    "app.users": {
       "documents": 500000,
       "terms": 700000,
       "postings": 2500000,
@@ -487,47 +526,52 @@ GET /info HTTP/1.1
 
 **レスポンスフィールド:**
 
-| フィールド | 説明 |
-|-----------|------|
-| `server` | サーバー名（MygramDB） |
-| `version` | サーバーバージョン |
-| `uptime_seconds` | サーバー稼働時間（秒） |
-| `total_requests` | 処理されたリクエストの総数 |
-| `total_commands_processed` | 処理されたコマンドの総数 |
-| **メモリ（アプリケーション）** | |
-| `memory.used_memory_bytes` | 現在のメモリ使用量（バイト）（インデックス + ドキュメント） |
-| `memory.used_memory_human` | 人間が読みやすい形式の現在のメモリ使用量 |
-| `memory.peak_memory_bytes` | ピーク時のメモリ使用量（バイト） |
-| `memory.peak_memory_human` | 人間が読みやすい形式のピークメモリ使用量 |
-| `memory.used_memory_index` | インデックスが使用しているメモリ |
-| `memory.used_memory_documents` | ドキュメントストアが使用しているメモリ |
-| **メモリ（システム）** | |
-| `memory.total_system_memory` | 物理 RAM 総容量（バイト） |
-| `memory.total_system_memory_human` | 人間が読みやすい形式のシステムメモリ総容量 |
-| `memory.available_system_memory` | 利用可能な物理 RAM（バイト） |
-| `memory.available_system_memory_human` | 人間が読みやすい形式の利用可能メモリ |
-| `memory.system_memory_usage_ratio` | システム全体のメモリ使用率（0.0-1.0） |
-| **メモリ（プロセス）** | |
-| `memory.process_rss` | プロセス RSS（使用中の物理メモリ）（バイト） |
-| `memory.process_rss_human` | 人間が読みやすい形式のプロセス RSS |
-| `memory.process_rss_peak` | プロセス開始以降の RSS ピーク値（バイト） |
-| `memory.process_rss_peak_human` | 人間が読みやすい形式の RSS ピーク値 |
-| **メモリ（ヘルス）** | |
-| `memory.memory_health` | メモリヘルスステータス（HEALTHY/WARNING/CRITICAL/UNKNOWN） |
-| **インデックス（集計）** | |
-| `index.total_documents` | 全テーブルのドキュメント総数 |
-| `index.total_terms` | ユニーク語句の総数 |
-| `index.total_postings` | ポスティングの総数 |
-| `index.avg_postings_per_term` | 語句あたりの平均ポスティング数 |
-| `index.delta_encoded_lists` | Delta 圧縮を使用しているポスティングリスト数 |
-| `index.roaring_bitmap_lists` | Roaring Bitmap を使用しているポスティングリスト数 |
-| **テーブル（テーブルごと）** | |
-| `tables.<name>.documents` | テーブル内のドキュメント数 |
-| `tables.<name>.terms` | テーブル内の語句数 |
-| `tables.<name>.postings` | テーブル内のポスティング数 |
-| `tables.<name>.ngram_size` | テーブルの N-gram サイズ |
-| `tables.<name>.memory_bytes` | テーブルのメモリ使用量（バイト） |
-| `tables.<name>.memory_human` | 人間が読みやすい形式のテーブルメモリ使用量 |
+| フィールド | 型 | 説明 |
+|-----------|-----|------|
+| `server` | string | サーバー名（MygramDB） |
+| `version` | string | サーバーバージョン |
+| `uptime_seconds` | integer | サーバー稼働時間（秒） |
+| `total_requests` | integer | 処理されたリクエストの総数 |
+| `total_commands_processed` | integer | 処理されたコマンドの総数 |
+| **メモリ（アプリケーション）** | | |
+| `memory.used_memory_bytes` | integer | 現在のメモリ使用量（バイト）（インデックス + ドキュメント） |
+| `memory.used_memory_human` | string | 人間が読みやすい形式の現在のメモリ使用量 |
+| `memory.peak_memory_bytes` | integer | ピーク時のメモリ使用量（バイト） |
+| `memory.peak_memory_human` | string | 人間が読みやすい形式のピークメモリ使用量 |
+| `memory.used_memory_index` | string | インデックスが使用しているメモリ |
+| `memory.used_memory_documents` | string | ドキュメントストアが使用しているメモリ |
+| **メモリ（システム）** | | |
+| `memory.total_system_memory` | integer | 物理 RAM 総容量（バイト） |
+| `memory.total_system_memory_human` | string | 人間が読みやすい形式のシステムメモリ総容量 |
+| `memory.available_system_memory` | integer | 利用可能な物理 RAM（バイト） |
+| `memory.available_system_memory_human` | string | 人間が読みやすい形式の利用可能メモリ |
+| `memory.system_memory_usage_ratio` | number | システム全体のメモリ使用率（0.0-1.0） |
+| **メモリ（プロセス）** | | |
+| `memory.process_rss` | integer | プロセス RSS（使用中の物理メモリ）（バイト） |
+| `memory.process_rss_human` | string | 人間が読みやすい形式のプロセス RSS |
+| `memory.process_rss_peak` | integer | プロセス開始以降の RSS ピーク値（バイト） |
+| `memory.process_rss_peak_human` | string | 人間が読みやすい形式の RSS ピーク値 |
+| **メモリ（ヘルス）** | | |
+| `memory.memory_health` | string | メモリヘルスステータス（HEALTHY/WARNING/CRITICAL/UNKNOWN） |
+| **インデックス（集計）** | | |
+| `index.total_documents` | integer | 全テーブルのドキュメント総数 |
+| `index.total_terms` | integer | ユニーク語句の総数 |
+| `index.total_postings` | integer | ポスティングの総数 |
+| `index.avg_postings_per_term` | number | 語句あたりの平均ポスティング数 |
+| `index.delta_encoded_lists` | integer | Delta 圧縮を使用しているポスティングリスト数 |
+| `index.roaring_bitmap_lists` | integer | Roaring Bitmap を使用しているポスティングリスト数 |
+| **テーブル（テーブルごと）** | | |
+| `tables.<name>.documents` | integer | テーブル内のドキュメント数 |
+| `tables.<name>.terms` | integer | テーブル内の語句数 |
+| `tables.<name>.postings` | integer | テーブル内のポスティング数 |
+| `tables.<name>.ngram_size` | integer | テーブルの N-gram サイズ |
+| `tables.<name>.memory_bytes` | integer | テーブルのメモリ使用量（バイト） |
+| `tables.<name>.memory_human` | string | 人間が読みやすい形式のテーブルメモリ使用量 |
+| `cache` | object | 読み取り専用のクエリキャッシュ統計です。キャッシュが無効なときは `{"enabled": false}` だけになります |
+
+`tables` のキーは各テーブルの `<database>.<table>` 形式の識別名です。統計をまだ取得できないテーブルは含まれません。
+
+一部のフィールドは、サーバーが値を取得できたときだけ含まれます。システムメモリのフィールド（`total_system_memory` から `system_memory_usage_ratio` まで）、`process_rss*` のフィールド、語句が 1 つ以上あるときの `index.avg_postings_per_term` です。
 
 **メモリヘルスステータス:**
 
@@ -661,6 +705,11 @@ GET /health HTTP/1.1
 }
 ```
 
+| フィールド | 型 | 説明 |
+|-----------|-----|------|
+| `status` | string | 常に `"ok"` |
+| `timestamp` | integer | Unix 秒 |
+
 ### GET /health/live
 
 ライブネスプローブです。HTTP サーバープロセスが稼働していれば、ロード中やレプリケーションの縮退中でも `200 OK` を返します。
@@ -668,6 +717,11 @@ GET /health HTTP/1.1
 ```json
 { "status": "alive", "timestamp": 1699000000 }
 ```
+
+| フィールド | 型 | 説明 |
+|-----------|-----|------|
+| `status` | string | 常に `"alive"` |
+| `timestamp` | integer | Unix 秒 |
 
 ### GET /health/ready
 
@@ -698,7 +752,25 @@ GET /health HTTP/1.1
 }
 ```
 
-`loading`、`data_initialized`、`status`（`"ready"` または `"not_ready"`）、`timestamp`（Unix 秒）は常に含まれます。`replication_*` フィールドは、レプリケーションを設定した MySQL ビルドにだけ含まれます。一覧は[ルート仕様](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#get-healthready)を参照してください。`replication_crc_errors` と `replication_schema_incompatible` は、さらに管理トークンが受理された場合だけ含まれます。
+| フィールド | 型 | 有無 | 説明 |
+|-----------|-----|------|------|
+| `loading` | boolean | 常に含まれる | ダンプのロード中 |
+| `data_initialized` | boolean | 常に含まれる | 設定済みのすべてのテーブルで初期データを読み込み済み |
+| `status` | string | 常に含まれる | `"ready"` または `"not_ready"` |
+| `timestamp` | integer | 常に含まれる | Unix 秒 |
+| `reason` | string | `status` が `"not_ready"` のときだけ | 最初に該当した条件を表す固定の文字列（下記参照） |
+| `sync_in_progress` | boolean | レプリケーションを設定した MySQL ビルド | `SYNC` を実行中 |
+| `replication_running` | boolean | レプリケーションを設定した MySQL ビルド | レプリケーションを利用できる。開始中、ダンプや `SYNC` による一時停止中も `true` のまま |
+| `replication_starting` | boolean | レプリケーションを設定した MySQL ビルド | レプリケーションを開始中 |
+| `replication_paused_for_dump` | boolean | レプリケーションを設定した MySQL ビルド | ダンプのためにレプリケーションを一時停止中 |
+| `replication_last_error` | string | レプリケーションを設定した MySQL ビルド | 直近のエラーコードの説明。エラーがなければ `""` |
+| `replication_last_error_code` | integer | レプリケーションを設定した MySQL ビルド | 直近のエラーコード。エラーがなければ `0` |
+| `replication_last_applied_unixtime` | integer | レプリケーションを設定した MySQL ビルド | 最後に適用したイベントの Unix 時刻 |
+| `replication_seconds_since_last_applied` | integer | レプリケーションを設定した MySQL ビルド | 最後にイベントを適用してからの経過秒数 |
+| `replication_crc_errors` | integer | レプリケーションを設定した MySQL ビルドで、管理トークンが受理された場合 | CRC エラー数 |
+| `replication_schema_incompatible` | boolean | レプリケーションを設定した MySQL ビルドで、管理トークンが受理された場合 | スキーマの非互換によりレプリケーションが停止している |
+
+`replication_*` フィールドの一覧は[ルート仕様](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#get-healthready)を参照してください。
 
 `status` が `"not_ready"` のときは、本文に `reason` も含まれます。最初に該当した条件を表す固定の文字列です。テーブルの初回データ読み込みが済んでいない場合は、レプリケーション関連の理由より先に、次のいずれかが報告されます。
 
@@ -730,6 +802,34 @@ Kubernetes では `/health/live` を Liveness Probe、`/health/ready` を Readin
 このルートは公開されていますが、`api.admin_token` が設定されている場合、`current_gtid`、`processed_events`、`queue_size`、`crc_errors`、`schema_incompatible` を返すのは、有効な `Authorization: Bearer <token>` を付けたリクエストだけです。`/health/ready` も、管理トークンが受理されない場合は `replication_crc_errors` と `replication_schema_incompatible` を省略します。
 
 `/health/ready` と `/health/detail` は、生の MySQL エラー文字列ではなく、エラーコードの説明を返します。`SYNC` 中は、binlog コンポーネントが切断とは別に、同期による一時停止を報告します。`/health`、`/health/live`、`/health/ready` を含め、すべての HTTP ルートが CIDR 許可リストの対象です。
+
+## 管理エンドポイント
+
+`api.admin_token` が空でない場合、これらのルートには管理トークンが必要です。トークンをアクセス許可の条件にする HTTP ルートは、`GET /config`、`GET /replication/status`、`POST /optimize` の 3つだけです。`GET /health/ready`、`GET /health/detail`、`GET /metrics` は同じ認証情報を確認し、保護されたレプリケーション情報を表示するかどうかを決めますが、ルート自体は誰にでも公開されています。
+
+### POST /optimize
+
+1つのテーブル、または設定済みの全テーブルのポスティングリストを最適化します。JSON オブジェクトに任意の修飾済み `table` 名を指定します。空のオブジェクトは全テーブルを対象にします。
+
+**リクエストボディパラメータ:**
+
+| フィールド | 型 | 必須 | 説明 |
+|-----------|-----|------|------|
+| `table` | string | いいえ | 最適化する修飾済みテーブル名。省略すると設定済みの全テーブルが対象になります |
+
+本文で受け付けるフィールドは `table` だけです。未知のフィールドまたは文字列以外のテーブル名は `400` のリクエストエラーになります。
+
+```http
+POST /optimize HTTP/1.1
+Content-Type: application/json
+Authorization: Bearer <token>
+
+{"table":"app_db.articles"}
+```
+
+`Content-Type` は `application/json` でなければなりません。`api.admin_token` が空でない場合、このエンドポイントには正確な `Authorization: Bearer <token>` ヘッダーが必要です。ヘッダーがない、または一致しない場合は、`WWW-Authenticate: Bearer` と `error_code: 7` を含む `401` を返します。トークンは定数時間で比較します。
+
+成功時は `{ "status": "ok", "result": "OPTIMIZED ..." }` を含む `200` を返します。
 
 ### GET /config
 
@@ -771,6 +871,19 @@ Authorization: Bearer <token>
 }
 ```
 
+| フィールド | 型 | 説明 |
+|-----------|-----|------|
+| `mysql.configured` | boolean | MySQL ソースが設定されている |
+| `mysql.database_defined` | boolean | データベースが定義されている |
+| `api.tcp.enabled` | boolean | 常に `true` |
+| `api.http.enabled` | boolean | HTTP サーバーが有効 |
+| `api.http.cors_enabled` | boolean | CORS が有効 |
+| `network.allow_cidrs_configured` | boolean | `network.allow_cidrs` が設定されている |
+| `replication.enable` | boolean | レプリケーションが有効 |
+| `notes` | string | 機密値を伏せていることを示す固定の注記 |
+
+認証情報、バインドアドレス、ポートの値は返しません。
+
 ### GET /replication/status
 
 MySQL レプリケーションステータス（レプリケーション有効時のみ）。
@@ -801,6 +914,20 @@ Authorization: Bearer <token>
   "seconds_since_last_applied": 2
 }
 ```
+
+| フィールド | 型 | 説明 |
+|-----------|-----|------|
+| `enabled` | boolean | レプリケーションが実行中かどうか（設定の有無ではありません） |
+| `status` | string | `"running"`、`"stopped"`、`"failed"` のいずれか |
+| `current_gtid` | string | 現在の GTID 位置 |
+| `processed_events` | integer | 処理した binlog イベント数 |
+| `queue_size` | integer | キューで待機しているイベント数 |
+| `crc_errors` | integer | CRC エラー数 |
+| `schema_incompatible` | boolean | スキーマの非互換によりレプリケーションが停止している |
+| `last_error_code` | integer | 直近のエラーコード。エラーがなければ `0` |
+| `last_error` | string | reader 自身のエラー文字列（MySQL のメッセージ）。このルートだけが返します |
+| `last_applied_unixtime` | integer | 最後に適用したイベントの Unix 時刻 |
+| `seconds_since_last_applied` | integer | 最後にイベントを適用してからの経過秒数 |
 
 **MySQL 対応ビルドでレプリケーション未設定の場合 (200 OK):**
 
@@ -1009,5 +1136,6 @@ HTTP API には、監視用のエンドポイントが 4つあります。
 ## 関連項目
 
 - [クエリガイド](/ja/docs/queries) - 検索クエリ構文
-- [プロトコルリファレンス](/ja/docs/protocol) - 全 TCP コマンドリファレンス
+- [プロトコルリファレンス](/ja/docs/protocol) - TCP のクエリコマンド
+- [管理コマンド](/ja/docs/admin-commands) - TCP だけで使える管理コマンド
 - [設定ガイド](/ja/docs/configuration) - サーバー設定
