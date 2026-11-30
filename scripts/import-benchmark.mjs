@@ -126,9 +126,12 @@ function latencyRows(prefix, countField) {
 const env = bench.environment ?? {}
 const host = env.host ?? {}
 const mysql = env.mysql ?? {}
-const pool = env.mysql_buffer_pool_after_run ?? {}
+// Counter deltas between a sample before the first warmup and one after the last query.
+const pool = env.mysql_buffer_pool_run
 if (mysql.error) fail(`MySQL settings were not recorded: ${mysql.error}`)
-if (pool.error || pool.hit_ratio_pct === undefined) fail('The buffer-pool state after the run was not recorded.')
+if (!pool) fail('environment.mysql_buffer_pool_run is missing; the run predates per-run buffer-pool deltas.')
+else if (pool.error) fail(`The buffer-pool deltas for the run were not recorded: ${pool.error}`)
+else if (pool.hit_ratio_pct === undefined) fail('The run recorded no buffer-pool read requests, so it has no hit ratio.')
 
 const search = latencyRows('search_', 'matches')
 const cjkSearch = latencyRows('cjk_', 'matches')
@@ -219,8 +222,8 @@ const snapshot = {
     tableIndexMb: Number(mysql.articles_index_mb),
     ftsAuxMb: conditions.ftsAuxMb,
     ngramTokenSize: Number(mysql.ngram_token_size),
-    bufferPoolHitRatioPct: pool.hit_ratio_pct,
-    diskReadsDuringRun: pool.Innodb_buffer_pool_reads
+    bufferPoolHitRatioPct: pool?.hit_ratio_pct,
+    diskReadsDuringRun: pool?.Innodb_buffer_pool_reads
   },
   search,
   cjkSearch,
