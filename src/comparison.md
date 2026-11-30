@@ -1,24 +1,24 @@
 ---
-title: MygramDB vs Elasticsearch vs MySQL FULLTEXT
-description: Compare MygramDB, Elasticsearch, and MySQL FULLTEXT. See latency, deployment complexity, data sync, and when to use each solution.
+title: MygramDB vs Distributed Search Engines vs MySQL FULLTEXT
+description: Compare MygramDB, a distributed search engine, and MySQL FULLTEXT. See latency, deployment complexity, data sync, and when to use each approach.
 head:
   - - meta
     - name: keywords
-      content: MySQL FULLTEXT alternative, Elasticsearch alternative, MySQL vs Elasticsearch, full-text search comparison
+      content: MySQL FULLTEXT alternative, MySQL full-text search, distributed search engine comparison, full-text search comparison
 ---
 
-# MygramDB vs Elasticsearch vs MySQL FULLTEXT
+# MygramDB vs Distributed Search Engines vs MySQL FULLTEXT
 
 The right full-text search option depends on your requirements. This page compares the three.
 
 ::: info The assumption behind this comparison
-MygramDB targets one specific case: the system of record is already in MySQL or MariaDB, and only search needs to be faster. If you want a search engine at the center of your data platform, or you need distributed analytics, Elasticsearch and similar tools are the better fit.
+MygramDB targets one specific case: the system of record is already in MySQL or MariaDB, and only search needs to be faster. If you want a search engine at the center of your data platform, or you need distributed analytics, a distributed search engine is the better fit.
 :::
 
 ## Quick Comparison
 
-| Feature | MygramDB | Elasticsearch | MySQL FULLTEXT |
-|---------|----------|---------------|----------------|
+| Feature | MygramDB | Distributed search engine | MySQL FULLTEXT |
+|---------|----------|---------------------------|----------------|
 | **Latency** | [Measured](/benchmarks) | Not measured here | [Measured](/benchmarks) |
 | **Deployment** | Separate search service | Single node or cluster | Built into MySQL |
 | **Data sync** | MySQL / MariaDB binlog | Application or connector indexing | Native data |
@@ -50,17 +50,16 @@ MygramDB targets one specific case: the system of record is already in MySQL or 
 Your application never pushes search documents anywhere. It does not mean zero setup: MySQL still needs GTID, ROW-format binlog, a replication user, and an initial `SYNC` per table.
 :::
 
-### Elasticsearch
+### Distributed Search Engine
 
 **Best for:** Large-scale search with advanced analytics requirements.
 
 **Pros:**
-- Horizontal scalability
-- Advanced features (fuzzy search, highlighting, aggregations)
-- Rich ecosystem and tooling
+- Horizontal scalability across nodes
+- Analytics and aggregations beyond facet counts
 
 **Cons:**
-- Complex cluster management
+- Cluster management at scale
 - Requires a separate data-indexing path when MySQL is the source of truth
 
 ### MySQL FULLTEXT
@@ -95,7 +94,7 @@ The HTTP API uses `/tables/{identity}/search` from v1.7.0 onward; the older `/{t
 
 Follow the [Docker deployment guide](/docs/docker-deployment) to configure the MySQL source, credentials, bind addresses, and network allowlist. Build the initial index with `SYNC` or enable `replication.auto_initial_snapshot`, then send search requests to MygramDB's TCP or HTTP API.
 
-### From Elasticsearch to MygramDB
+### From a Distributed Search Engine to MygramDB
 
 Consider migrating if:
 

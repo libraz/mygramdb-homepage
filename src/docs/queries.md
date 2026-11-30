@@ -243,7 +243,7 @@ The search text is optional, so `COUNT articles FILTER status = 1` counts every 
 ### Find popular posts about databases
 
 ```mygram
-127.0.0.1:11016> SEARCH posts (mysql OR postgresql) AND performance FILTER views > 1000 SORT _score DESC LIMIT 10
+127.0.0.1:11016> SEARCH posts (mysql OR mariadb) AND performance FILTER views > 1000 SORT _score DESC LIMIT 10
 ```
 
 ### Top relevance with highlighted snippets

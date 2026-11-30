@@ -243,7 +243,7 @@ OK COUNT 42
 ### データベースに関する人気記事
 
 ```mygram
-127.0.0.1:11016> SEARCH posts (mysql OR postgresql) AND performance FILTER views > 1000 SORT _score DESC LIMIT 10
+127.0.0.1:11016> SEARCH posts (mysql OR mariadb) AND performance FILTER views > 1000 SORT _score DESC LIMIT 10
 ```
 
 ### 関連度順＋ハイライト付き

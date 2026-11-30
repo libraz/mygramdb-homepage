@@ -1,24 +1,24 @@
 ---
-title: MygramDB vs Elasticsearch vs MySQL FULLTEXT 比較
-description: MygramDB、Elasticsearch、MySQL FULLTEXT を比較します。レイテンシ、導入の手間、データ同期、使い分けを説明します。
+title: MygramDB・分散検索エンジン・MySQL FULLTEXT の比較
+description: MygramDB、分散検索エンジン、MySQL FULLTEXT を比較します。レイテンシ、導入の手間、データ同期、使い分けを説明します。
 head:
   - - meta
     - name: keywords
-      content: MySQL FULLTEXT 代替, Elasticsearch 代替, MySQL Elasticsearch 比較, 全文検索 比較
+      content: MySQL FULLTEXT 代替, MySQL 全文検索, 分散検索エンジン 比較, 全文検索 比較
 ---
 
-# MygramDB vs Elasticsearch vs MySQL FULLTEXT
+# MygramDB vs 分散検索エンジン vs MySQL FULLTEXT
 
 適した全文検索の方法は、要件によって変わります。このページでは 3 つの選択肢を比較します。
 
 ::: info 選び方の前提
-MygramDB は「既に MySQL/MariaDB に正本データがあり、検索だけを高速化したい」ケースに特化しています。検索エンジンをデータ基盤の中心に置きたい場合や、分散分析基盤が必要な場合は Elasticsearch などの方が適しています。
+MygramDB は「既に MySQL/MariaDB に正本データがあり、検索だけを高速化したい」ケースに特化しています。検索エンジンをデータ基盤の中心に置きたい場合や、分散分析基盤が必要な場合は、分散検索エンジンの方が適しています。
 :::
 
 ## 早見表
 
-| 項目 | MygramDB | Elasticsearch | MySQL FULLTEXT |
-|------|----------|---------------|----------------|
+| 項目 | MygramDB | 分散検索エンジン | MySQL FULLTEXT |
+|------|----------|------------------|----------------|
 | **レイテンシ** | [実測値](/ja/benchmarks) | このサイトでは未計測 | [実測値](/ja/benchmarks) |
 | **導入** | 独立した検索サービス | 単一ノードまたはクラスタ | MySQL に組み込み |
 | **データ同期** | MySQL / MariaDB binlog | アプリまたはコネクタでインデックスへ投入 | 元データを直接利用 |
@@ -50,17 +50,16 @@ MygramDB は「既に MySQL/MariaDB に正本データがあり、検索だけ�
 MygramDB では、アプリケーションが検索用データを別途送り込む必要はありません。ただし、MySQL 側の GTID、ROW 形式 binlog、レプリケーションユーザー、初回 `SYNC` などの設定は必要です。
 :::
 
-### Elasticsearch
+### 分散検索エンジン
 
 **向いているケース:** 大規模データで高度な検索・分析が必要な場合
 
 **良い点:**
-- 水平スケールで容量を追加できる
-- あいまい検索・ハイライト・集計など機能が豊富
-- エコシステムとツールが充実している
+- ノードを追加して水平にスケールできる
+- ファセット件数を超える分析・集計ができる
 
 **注意点:**
-- クラスタの構築と運用が複雑
+- 規模が大きくなるとクラスタの運用が必要
 - MySQL を正本にする場合は、別途インデックスへの投入経路が必要
 
 ### MySQL FULLTEXT
@@ -95,7 +94,7 @@ v1.7.0 以降の HTTP API は `/tables/{identity}/search` を使います。従�
 
 [Docker デプロイガイド](/ja/docs/docker-deployment)に沿って MySQL の接続先、認証情報、バインドアドレス、ネットワークの許可リストを設定してください。初期インデックスは `SYNC` を実行するか `replication.auto_initial_snapshot` を有効にして構築し、その後で検索を MygramDB の TCP または HTTP API へ送ります。
 
-### Elasticsearch から MygramDB へ
+### 分散検索エンジンから MygramDB へ
 
 次のような場合は、乗り換えを検討できます。
 

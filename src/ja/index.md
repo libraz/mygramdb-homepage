@@ -36,7 +36,7 @@ features:
   - icon:
       src: /icons/radio.svg
     title: デュアルプロトコル
-    details: memcached 風の TCP プロトコルと REST/JSON HTTP API。CLI、HTTP クライアント、各言語のクライアントライブラリから接続できます。
+    details: TCP 上の行単位のテキストプロトコルと REST/JSON HTTP API。CLI、HTTP クライアント、各言語のクライアントライブラリから接続できます。
   - icon:
       src: /icons/list-ordered.svg
     title: BM25 スコア・ハイライト

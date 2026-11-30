@@ -9,7 +9,7 @@ head:
 
 # Protocol Reference
 
-MygramDB uses a simple text-based protocol over TCP (similar to memcached).
+MygramDB uses a simple line-oriented text protocol over TCP: each command is one line terminated by `\r\n`.
 
 ::: info This is not SQL
 `SEARCH`, `COUNT`, `DUMP`, and `REPLICATION` on this page are MygramDB's own TCP commands. They borrow SQL-like keywords, but they are not SQL sent to MySQL. To call MygramDB from an application over JSON, use the [HTTP API](/docs/http-api).
@@ -197,7 +197,7 @@ ERROR 4004 Document not found
 
 ## INFO Command
 
-Get comprehensive server information and statistics (Redis-style format).
+Get comprehensive server information and statistics as sectioned `key: value` lines.
 
 ### Syntax
 
@@ -207,7 +207,7 @@ INFO
 
 ### Response
 
-Returns server information in Redis-style key-value format with multiple sections, terminated by `END`. This sample is abridged and shows the replication section available after `AUTH` when `api.admin_token` is configured; before authentication, the entire `# Replication` section is omitted. The section is also absent from builds without MySQL support.
+Returns `key: value` lines grouped under section headers such as `# Server`, terminated by `END`. This sample is abridged and shows the replication section available after `AUTH` when `api.admin_token` is configured; before authentication, the entire `# Replication` section is omitted. The section is also absent from builds without MySQL support.
 
 ```mygram
 OK INFO

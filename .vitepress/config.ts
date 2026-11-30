@@ -60,7 +60,7 @@ const FAQ: Record<Locale, { q: string; a: string }[]> = {
       a: 'MygramDB uses ICU-based Unicode normalization and character N-grams to search Japanese, Chinese, and Korean without a dictionary. N-gram sizes can be configured separately for CJK ideographs and other characters; enable verify_text: all when exact substring verification is required.'
     },
     {
-      q: 'What is the difference between MygramDB and Elasticsearch?',
+      q: 'What is the difference between MygramDB and a distributed search engine?',
       a: 'MygramDB provides a single server binary with direct MySQL binlog synchronization. Each node holds its index in memory and operates independently; MygramDB does not distribute an index across nodes. Check the comparison page for scope and deployment requirements.'
     }
   ],
@@ -82,7 +82,7 @@ const FAQ: Record<Locale, { q: string; a: string }[]> = {
       a: 'ICU による Unicode 正規化と文字 N-gram を使い、辞書なしで日本語・中国語・韓国語を検索します。CJK 統合漢字とそれ以外の文字では N-gram の長さを個別に設定できます。部分文字列の一致を検証する場合は verify_text: all を有効にしてください。'
     },
     {
-      q: 'MygramDB と Elasticsearch の違いは何ですか？',
+      q: 'MygramDB と分散検索エンジンの違いは何ですか？',
       a: 'MygramDB は単一のサーバーバイナリで提供され、MySQL の binlog と直接同期します。各ノードはインデックスをメモリに保持して独立に動作し、ノード間でインデックスを分散する機能はありません。機能の範囲と構成要件は比較ページを参照してください。'
     }
   ]

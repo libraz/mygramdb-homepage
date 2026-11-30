@@ -1,6 +1,6 @@
 ---
 title: FAQ - MygramDB
-description: Frequently asked questions about MygramDB. Architecture, benchmarks, N-gram indexing, Roaring bitmaps, MySQL replication, and comparisons with Elasticsearch.
+description: Frequently asked questions about MygramDB. Architecture, benchmarks, N-gram indexing, Roaring bitmaps, MySQL replication, and alternatives.
 ---
 
 <script setup>
@@ -36,17 +36,13 @@ MygramDB leaves MySQL writes in place, but it uses its own TCP and HTTP search A
 
 ## Alternatives
 
-### Should I use Elasticsearch instead of MygramDB?
+### Should I use a distributed search engine instead of MygramDB?
 
-See [Comparison](/comparison) for a detailed breakdown. In short: choose MygramDB if your data fits in RAM and you want simple MySQL/MariaDB integration. Choose Elasticsearch if you need distributed search across multiple nodes, petabyte-scale data, or advanced analytics and aggregation features.
+See [Comparison](/comparison) for a detailed breakdown. In short: choose MygramDB if your data fits in RAM and you want simple MySQL/MariaDB integration. Choose a distributed search engine if you need search across multiple nodes, data too large for one node's RAM, or advanced analytics and aggregation features.
 
-### How does MygramDB compare to Meilisearch or Typesense?
+### How does MygramDB compare to a standalone search server?
 
-Meilisearch and Typesense are separate search products with their own feature sets and data-ingestion options. MygramDB reads MySQL or MariaDB binlogs to maintain its index. Choose based on your search requirements, data flow, and the current deployment and license terms of each product.
-
-### How does MygramDB compare to RediSearch?
-
-MygramDB reads MySQL or MariaDB binlogs to maintain its search index. For a comparison with another product, check its current documentation for supported data-ingestion paths, features, deployment requirements, and license terms.
+A standalone search server indexes the documents that your application or a connector sends to it. MygramDB reads MySQL or MariaDB binlogs to maintain its index, so the application does not send documents anywhere. A standalone server fits when the data does not live in MySQL or MariaDB, or when its feature set matches your search requirements better. Compare current features, deployment requirements, and license terms.
 
 ## Features and Limitations
 
@@ -88,9 +84,9 @@ No. Each query targets a single table: `SEARCH articles hello world`. MygramDB s
 
 Yes (v1.7.0+). Each table has an effective identity of `<database>.<table>`. If all configured tables belong to one database, bare names like `articles` continue to work. If the configuration spans two or more databases, table references must be qualified, for example `SEARCH app_db.articles mysql` or `POST /tables/app_db.articles/search`.
 
-### Does MygramDB support PostgreSQL?
+### Does MygramDB support databases other than MySQL and MariaDB?
 
-No. MygramDB relies on MySQL's binary log replication protocol, which is MySQL-specific. PostgreSQL uses a different mechanism (logical replication with WAL). There are no current plans for PostgreSQL support.
+No. MygramDB follows changes through the binary log replication protocol, and its supported sources are MySQL and MariaDB only. There are no current plans to support other databases.
 
 ### Does MygramDB work with MariaDB?
 
@@ -184,7 +180,7 @@ MygramDB monitors memory usage via health check endpoints but does not enforce t
 
 ### What's the query protocol?
 
-A custom text-based protocol over TCP (default port 11016), similar to Memcached. A separate REST/JSON HTTP API is also available on its own port (default 8080, disabled by default).
+A custom line-oriented text protocol over TCP (default port 11016): each command is one line terminated by `\r\n`. A separate REST/JSON HTTP API is also available on its own port (default 8080, disabled by default).
 
 TCP example:
 
@@ -251,9 +247,9 @@ Yes. MySQL ran with `innodb_buffer_pool_size` at {{ benchmark.baseline.innodbBuf
 
 Warm. The buffer pool hit ratio during the run was {{ benchmark.baseline.bufferPoolHitRatioPct }}%, so MySQL FULLTEXT was reading almost entirely from memory. MygramDB's own query cache was disabled for the same run, so its numbers reflect search-engine work rather than cache hits. Both configurations are recorded on the [benchmark page](/benchmarks).
 
-### Why not benchmark against Elasticsearch with real numbers?
+### Why not benchmark against a distributed search engine with real numbers?
 
-Elasticsearch performance varies dramatically based on cluster size, JVM heap, shard count, and replica configuration. A single-node comparison would be misleading; a cluster comparison would be non-reproducible. The [comparison page](/comparison) provides qualitative guidance instead.
+A distributed search engine's performance varies dramatically based on cluster size, heap size, shard count, and replica configuration. A single-node comparison would be misleading; a cluster comparison would be non-reproducible. The [comparison page](/comparison) provides qualitative guidance instead.
 
 ## Project
 

@@ -240,17 +240,16 @@ These filenames resolve under `dump.dir`; paths outside it are refused. The cron
 - No separate infrastructure
 - Works with existing MySQL data and SQL queries
 
-### vs Elasticsearch
+### vs Distributed Search Engines
 
 **MygramDB advantages:**
 - Simpler deployment (single binary)
 - Lower operational complexity
 - Direct MySQL replication (no ETL)
 
-**Elasticsearch advantages:**
+**Distributed search engine advantages:**
 - Distributed search across nodes
 - Advanced analytics and aggregations
-- A broader distributed search and analytics ecosystem
 - Not limited by single-node RAM
 
 ## Benchmarking Your Own Data

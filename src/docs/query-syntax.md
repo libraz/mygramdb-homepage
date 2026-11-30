@@ -212,16 +212,16 @@ This finds:
 SEARCH threads (golang OR python) AND tutorial NOT beginner
 ```
 
-#### Find database content about MySQL or PostgreSQL, excluding SQLite
+#### Find database content about MySQL or MariaDB, excluding benchmarks
 
 ```mygram
-SEARCH posts database AND (mysql OR postgresql) NOT sqlite
+SEARCH posts database AND (mysql OR mariadb) NOT benchmark
 ```
 
-#### Find machine learning content in Python or R, excluding TensorFlow
+#### Find machine learning content in Python or R, excluding tutorials
 
 ```mygram
-SEARCH articles "machine learning" AND (python OR R) NOT tensorflow
+SEARCH articles "machine learning" AND (python OR R) NOT tutorial
 ```
 
 ---
@@ -443,7 +443,7 @@ SEARCH posts database SORT _score ASC LIMIT 20
 
 ```mygram
 SEARCH threads (golang OR python) AND tutorial SORT created_at DESC LIMIT 10
-SEARCH posts ((mysql OR postgresql) AND database) NOT sqlite SORT _score ASC
+SEARCH posts ((mysql OR mariadb) AND database) NOT benchmark SORT _score ASC
 ```
 
 ### Performance Considerations
@@ -856,7 +856,7 @@ Examples:
 COUNT articles FILTER status = 1
 COUNT threads (golang OR python) AND tutorial
 COUNT articles tech FILTER status = 1 FILTER category = ai
-COUNT posts database AND (mysql OR postgresql) NOT sqlite
+COUNT posts database AND (mysql OR mariadb) NOT benchmark
 ```
 
 **Note:** COUNT accepts only `AND`, `NOT`, and `FILTER` clauses. `SORT` returns `ERROR 3000 COUNT does not support SORT clause. Use SEARCH if you need sorted results.`, and any other clause returns `ERROR 3000 COUNT only supports AND, NOT and FILTER clauses`.

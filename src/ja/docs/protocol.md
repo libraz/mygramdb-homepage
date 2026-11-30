@@ -9,7 +9,7 @@ head:
 
 # プロトコルリファレンス
 
-MygramDB は、memcached に似たシンプルなテキストプロトコルを TCP 上で使います。
+MygramDB は、TCP 上で行単位のシンプルなテキストプロトコルを使います。各コマンドは `\r\n` で終わる 1 行です。
 
 ::: info SQL ではありません
 このページの `SEARCH`、`COUNT`、`DUMP`、`REPLICATION` は MygramDB 独自の TCP コマンドです。SQL 風のキーワードを含みますが、MySQL に送る SQL ではありません。アプリケーションから JSON で呼びたい場合は [HTTP API](/ja/docs/http-api) を使ってください。
@@ -197,7 +197,7 @@ ERROR 4004 Document not found
 
 ## INFO コマンド
 
-サーバー情報と統計をまとめて取得します（Redis 形式）。
+サーバー情報と統計を、セクションに分けた `key: value` 行でまとめて取得します。
 
 ### 構文
 
@@ -207,7 +207,7 @@ INFO
 
 ### レスポンス
 
-Redis 形式のキーと値を、複数のセクションに分けて返し、最後は `END` で終わります。この例は一部を省略したもので、`api.admin_token` を設定した場合に `AUTH` 後だけ表示されるレプリケーションセクションも含まれています。認証前は `# Replication` セクション全体が省かれます。MySQL 対応なしのビルドにも、このセクションはありません。
+`# Server` などのセクション見出しごとに `key: value` 行を返し、最後は `END` で終わります。この例は一部を省略したもので、`api.admin_token` を設定した場合に `AUTH` 後だけ表示されるレプリケーションセクションも含まれています。認証前は `# Replication` セクション全体が省かれます。MySQL 対応なしのビルドにも、このセクションはありません。
 
 ```mygram
 OK INFO

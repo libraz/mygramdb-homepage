@@ -209,16 +209,16 @@ SEARCH threads ((golang OR python) AND web) OR rust
 SEARCH threads (golang OR python) AND tutorial NOT beginner
 ```
 
-#### MySQL または PostgreSQL に関するデータベースコンテンツを検索し、SQLite を除外
+#### MySQL または MariaDB に関するデータベースコンテンツを検索し、ベンチマークを除外
 
 ```mygram
-SEARCH posts database AND (mysql OR postgresql) NOT sqlite
+SEARCH posts database AND (mysql OR mariadb) NOT benchmark
 ```
 
-#### Python または R で機械学習コンテンツを検索し、TensorFlow を除外
+#### Python または R で機械学習コンテンツを検索し、チュートリアルを除外
 
 ```mygram
-SEARCH articles "machine learning" AND (python OR R) NOT tensorflow
+SEARCH articles "machine learning" AND (python OR R) NOT tutorial
 ```
 
 ---
@@ -440,7 +440,7 @@ SEARCH posts database SORT _score ASC LIMIT 20
 
 ```mygram
 SEARCH threads (golang OR python) AND tutorial SORT created_at DESC LIMIT 10
-SEARCH posts ((mysql OR postgresql) AND database) NOT sqlite SORT _score ASC
+SEARCH posts ((mysql OR mariadb) AND database) NOT benchmark SORT _score ASC
 ```
 
 ### パフォーマンスの考慮事項
@@ -853,7 +853,7 @@ COUNT <table> [<query_expression>] [FILTER ...]
 COUNT articles FILTER status = 1
 COUNT threads (golang OR python) AND tutorial
 COUNT articles tech FILTER status = 1 FILTER category = ai
-COUNT posts database AND (mysql OR postgresql) NOT sqlite
+COUNT posts database AND (mysql OR mariadb) NOT benchmark
 ```
 
 **注意:** COUNT が受け付ける句は `AND`、`NOT`、`FILTER` だけです。`SORT` は `ERROR 3000 COUNT does not support SORT clause. Use SEARCH if you need sorted results.`、それ以外の句は `ERROR 3000 COUNT only supports AND, NOT and FILTER clauses` を返します。

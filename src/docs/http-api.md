@@ -155,7 +155,7 @@ HTTP treats `q` as literal text by default. For example, `"AND"` and `"LIMIT"` a
 | Simple search | `"keyword"` | |
 | Quoted phrase | `"\"breaking news\""` | Searches for the exact phrase |
 | AND | `"tech AND AI AND machine learning"` | |
-| OR | `"(mysql OR postgresql) AND performance"` | |
+| OR | `"(mysql OR mariadb) AND performance"` | |
 | NOT | `"news NOT sports"` | |
 | AND NOT | `"news AND NOT sports"` | Equivalent exclusion |
 | Combined | `"tech AND AI NOT old"` | |
@@ -417,7 +417,7 @@ Other errors:
 
 ### GET /info
 
-Server information and detailed statistics (Redis-style monitoring).
+Server information and detailed statistics, grouped by section.
 
 ::: info When to use /info
 `/info` suits human reading and simple monitoring scripts that parse JSON. For continuous time-series monitoring with Prometheus and Grafana, use `/metrics`.

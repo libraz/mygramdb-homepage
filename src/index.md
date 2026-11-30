@@ -36,7 +36,7 @@ features:
   - icon:
       src: /icons/radio.svg
     title: Dual Protocol
-    details: A memcached-like TCP protocol and a REST/JSON HTTP API. Connect from the CLI, any HTTP client, or the client libraries.
+    details: A line-oriented text protocol over TCP and a REST/JSON HTTP API. Connect from the CLI, any HTTP client, or the client libraries.
   - icon:
       src: /icons/list-ordered.svg
     title: BM25 scoring & highlighting

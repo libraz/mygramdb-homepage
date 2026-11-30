@@ -155,7 +155,7 @@ HTTP では、デフォルトで `q` をリテラルな検索テキストとし�
 | シンプル検索 | `"keyword"` | |
 | 引用符付きフレーズ | `"\"breaking news\""` | 語句の並びを保ったフレーズを検索します |
 | AND | `"tech AND AI AND machine learning"` | |
-| OR | `"(mysql OR postgresql) AND performance"` | |
+| OR | `"(mysql OR mariadb) AND performance"` | |
 | NOT | `"news NOT sports"` | |
 | AND NOT | `"news AND NOT sports"` | 同じ除外条件です |
 | 組み合わせ | `"tech AND AI NOT old"` | |
@@ -417,7 +417,7 @@ GET /tables/app_db.threads/thread_12345 HTTP/1.1
 
 ### GET /info
 
-サーバー情報と詳細統計（Redis 風の監視情報）。
+サーバー情報と詳細統計をセクションごとにまとめて返します。
 
 ::: info /info の用途
 `/info` は人が読んだり、簡単な監視スクリプトから JSON として扱ったりする用途に向いています。Prometheus/Grafana で継続監視する場合は `/metrics` を使ってください。
