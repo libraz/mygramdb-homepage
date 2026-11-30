@@ -513,7 +513,7 @@ The checks run in this order:
 | `OPTIMIZE`, `DUMP SAVE`, or `DUMP LOAD` in progress | `ERROR 6030 Cannot start SYNC while <operation> is in progress` |
 | Shutdown requested | `ERROR 6027 Cannot start SYNC for '<database>.<table>': server is shutting down` |
 | Table missing from the sync manager | `ERROR 4010 Table '<database>.<table>' not found` |
-| Another long operation, or a `SYNC` already claims the table | `ERROR 4011 <detail>`, for example `SYNC already in progress for '<database>.<table>'` |
+| Another long operation, including any running `SYNC` on this or another table | `ERROR 4011 <detail>`, for example `Cannot start SYNC while SYNC (<database>.<table>) is in progress` |
 | Memory critically low | `ERROR 4012 Memory critically low. Cannot start SYNC.` |
 | Worker thread could not be created | `ERROR 4013 Failed to create sync thread: <detail>` |
 

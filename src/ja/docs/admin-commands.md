@@ -513,7 +513,7 @@ OK SYNC STARTED table=<table_name>
 | `OPTIMIZE`、`DUMP SAVE`、`DUMP LOAD` の実行中 | `ERROR 6030 Cannot start SYNC while <operation> is in progress` |
 | シャットダウン要求後 | `ERROR 6027 Cannot start SYNC for '<database>.<table>': server is shutting down` |
 | SYNC マネージャーにテーブルがない | `ERROR 4010 Table '<database>.<table>' not found` |
-| 別の長時間処理が実行中、または同じテーブルを `SYNC` がすでに確保している | `ERROR 4011 <detail>`（例: `SYNC already in progress for '<database>.<table>'`） |
+| 同じテーブルか別のテーブルかを問わず `SYNC` を含む別の長時間処理が実行中 | `ERROR 4011 <detail>`（例: `Cannot start SYNC while SYNC (<database>.<table>) is in progress`） |
 | メモリが危機的に低い | `ERROR 4012 Memory critically low. Cannot start SYNC.` |
 | ワーカースレッドを作成できない | `ERROR 4013 Failed to create sync thread: <detail>` |
 

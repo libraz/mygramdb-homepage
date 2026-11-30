@@ -102,7 +102,7 @@ OK SYNC STARTED table=articles
 **レスポンス（エラー）:**
 ```mygram
 ERROR 4007 Table not found: products
-ERROR 4011 SYNC already in progress for 'app_db.articles'
+ERROR 4011 Cannot start SYNC while SYNC (app_db.articles) is in progress
 ERROR 4012 Memory critically low. Cannot start SYNC.
 ```
 
@@ -112,7 +112,9 @@ ERROR 4012 Memory critically low. Cannot start SYNC.
 | `6030` | `OPTIMIZE`、`DUMP SAVE`、`DUMP LOAD` のいずれかが実行中（`Cannot start SYNC while <operation> is in progress`） |
 | `6027` | シャットダウンが要求済み（`Cannot start SYNC for '<database>.<table>': server is shutting down`） |
 | `4010` | そのテーブルを sync マネージャーが管理していない（`Table '<database>.<table>' not found`） |
-| `4011` | 別の長時間操作が操作枠を保持している、そのテーブルを別の `SYNC` が既に確保している、またはそのテーブルの前のワーカーを待機中（`SYNC for '<database>.<table>' is being restarted; please retry shortly`） |
+| `4011` | 実行中の `SYNC` を含め、別の長時間操作が操作枠を保持している（`Cannot start SYNC while SYNC (<database>.<table>) is in progress`。括弧内は同期中のテーブル）、またはそのテーブルの前のワーカーを待機中（`SYNC for '<database>.<table>' is being restarted; please retry shortly`） |
+
+`SYNC` は全テーブルを通じて同時に 1 つだけ実行されます。`SYNC` がすでに実行中の場合はどれも `4011` を返すので、メッセージではなくコードで判定してください。同じコードで `SYNC already in progress for '<database>.<table>'` という文面になることもまれにあります。
 | `4012` | メモリが危機的に不足している |
 | `4013` | ワーカースレッドを作成できなかった（`Failed to create sync thread: <detail>`） |
 
@@ -219,8 +221,7 @@ status=IDLE message="No sync operation performed"
 | `OPTIMIZE` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | 長時間のメンテナンス操作は相互排他 |
 | `REPLICATION START` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | SYNC 完了時にレプリケーションを自動開始するため |
 | 定期ダンプ（`dump.interval_sec`） | 拒否 | 長時間のメンテナンス操作は相互排他 |
-| `SYNC`（同じテーブル） | `ERROR 4011 SYNC already in progress for '<database>.<table>'` | このテーブルの SYNC は既に進行中 |
-| `SYNC`（別のテーブル） | `ERROR 4011` | 長時間の操作は同時に 1つだけ実行できる |
+| `SYNC`（同じテーブルでも別のテーブルでも） | `ERROR 4011 Cannot start SYNC while SYNC (<database>.<table>) is in progress`。括弧内は同期中のテーブル | `SYNC` は全テーブルを通じて同時に 1 つだけ実行される |
 
 ローダーが断念したテーブルへの手動 `SYNC` も、ローダーが後続のテーブルを読み込んでいる間は `4011` を返します。ローダーの試行の合間、またはローダーの終了後には成功します。
 

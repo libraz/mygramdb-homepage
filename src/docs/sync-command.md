@@ -102,7 +102,7 @@ OK SYNC STARTED table=articles
 **Response (Error):**
 ```mygram
 ERROR 4007 Table not found: products
-ERROR 4011 SYNC already in progress for 'app_db.articles'
+ERROR 4011 Cannot start SYNC while SYNC (app_db.articles) is in progress
 ERROR 4012 Memory critically low. Cannot start SYNC.
 ```
 
@@ -112,7 +112,9 @@ ERROR 4012 Memory critically low. Cannot start SYNC.
 | `6030` | `OPTIMIZE`, `DUMP SAVE`, or `DUMP LOAD` is in progress (`Cannot start SYNC while <operation> is in progress`) |
 | `6027` | Shutdown was already requested (`Cannot start SYNC for '<database>.<table>': server is shutting down`) |
 | `4010` | The table is not tracked by the sync manager (`Table '<database>.<table>' not found`) |
-| `4011` | Another long operation holds the slot, a `SYNC` already claims the table, or the table's previous worker is still being joined (`SYNC for '<database>.<table>' is being restarted; please retry shortly`) |
+| `4011` | Another long operation holds the slot, including any running `SYNC` (`Cannot start SYNC while SYNC (<database>.<table>) is in progress`, naming the table being synced), or the table's previous worker is still being joined (`SYNC for '<database>.<table>' is being restarted; please retry shortly`) |
+
+One `SYNC` runs at a time across all tables. Every case where a `SYNC` is already running returns `4011`, so branch on the code, not the text. A rare variant of the same code reads `SYNC already in progress for '<database>.<table>'`.
 | `4012` | Memory critically low |
 | `4013` | The worker thread could not be created (`Failed to create sync thread: <detail>`) |
 
@@ -218,8 +220,7 @@ An in-flight `SYNC` includes each attempt of the automatic initial load. While o
 | `OPTIMIZE` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | Long-running maintenance operations are mutually exclusive |
 | `REPLICATION START` | `ERROR 4011 Cannot <operation> while SYNC is in progress for tables: <names>` | SYNC automatically starts replication when complete |
 | Scheduled dump (`dump.interval_sec`) | Blocked | Long-running maintenance operations are mutually exclusive |
-| `SYNC` (same table) | `ERROR 4011 SYNC already in progress for '<database>.<table>'` | SYNC already in progress for this table |
-| `SYNC` (different table) | `ERROR 4011` | Only one long-running operation can run at a time |
+| `SYNC` (the same table or any other) | `ERROR 4011 Cannot start SYNC while SYNC (<database>.<table>) is in progress`, naming the table being synced | One `SYNC` runs at a time across all tables |
 
 A manual `SYNC` of a table the automatic loader abandoned also returns `4011` while the loader is loading a later table. It succeeds between the loader's attempts or after the loader finishes.
 
