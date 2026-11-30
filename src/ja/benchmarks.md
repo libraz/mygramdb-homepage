@@ -16,7 +16,7 @@ import benchmark from '../data/benchmark'
 以下の表とグラフは、MygramDB v{{ benchmark.run.mygramdbVersion }} で計測した結果のスナップショットから表示しています。ここに載せる結果はすべて同じデータセット、同じクエリキャッシュ設定で計測しています。
 
 ::: info 再現可能
-[リポジトリ](https://github.com/libraz/mygram-db)をクローンして、次の順に実行します。
+[リポジトリ](https://github.com/libraz/mygram-db)をクローンして `v1.14.0` タグをチェックアウトし、次の順に実行します。
 
 ```bash
 # Docker Compose と Rye が必要です。
@@ -32,7 +32,11 @@ make bench-run
 make bench-down
 ```
 
-`bench-up` は MygramDB の `latest` イメージを取得するため、再実行した結果は公開しているスナップショットのバージョンと異なる場合があります。`bench-down` はベンチマーク用のコンテナとボリュームを削除します。ベンチマーク用 Compose 設定では MygramDB のクエリキャッシュを無効にしています。
+`bench-up` は MygramDB の `latest` イメージを取得するため、再実行した結果は公開しているスナップショットのバージョンと異なる場合があります。バージョンを固定するには、すべてのターゲットに `BENCH_MYGRAMDB_IMAGE=ghcr.io/libraz/mygram-db:1.14.0` を付けてください。`bench-down` はベンチマーク用のコンテナとボリュームを削除します。ベンチマーク用 Compose 設定では MygramDB のクエリキャッシュを無効にしています。
+
+`v1.14.0` タグの `bench-run` は、`verify_text: all` で 1・2・4・8・16 接続を計測します。公開している計測では `support/seed/benchmark.py` を直接呼び、`--concurrency-levels 1,2,4,8` で接続数を絞りました。スナップショットのファイルには、整合性クエリごとの検証なしの件数も記録しています。これは Compose の上書きファイルで `MEMORY_VERIFY_TEXT=off` を指定して MygramDB コンテナを作り直し、2 回目に計測した値です。また、このタグのスタックは `.env` によって開発用スタックと同じ Compose プロジェクトに入るため、開発用の `mysql` コンテナがあると `bench-up` がそれを置き換えます。
+
+未リリースの現在の `develop` ブランチでは、make ターゲットに `BENCH_VERIFY_TEXT`、`BENCH_CONCURRENCY_LEVELS`、`BENCH_JSON_OUTPUT` が加わり、スタックは独立した Compose プロジェクト `mygramdb-bench` として動きます。このブランチでは、上のログ確認のように `docker compose` を直接実行するときに `-p mygramdb-bench` を付けてください。
 :::
 
 <BenchmarkResults />
