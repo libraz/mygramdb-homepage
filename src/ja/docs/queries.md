@@ -36,6 +36,18 @@ OK RESULTS 3 101 205 387
 127.0.0.1:11016> SEARCH app_db.articles hello world
 ```
 
+### 検索語なし
+
+検索語を省略すると、フィルタだけで行を一覧したり件数を数えたりできます。クエリはインデックスから直接結果を読み、インデックス済みのすべての行を `FILTER` で絞り込みます。
+
+```mygram
+127.0.0.1:11016> SEARCH articles FILTER status = 1 LIMIT 20
+127.0.0.1:11016> COUNT articles FILTER status = 1
+OK COUNT 42
+```
+
+`HIGHLIGHT`、`FUZZY`、`SORT _score` には検索語が必要で、ない場合は拒否されます。検索語のないクエリはクエリキャッシュを使いません。詳細は[検索語のないクエリ](/ja/docs/query-syntax#検索語のないクエリ)を参照してください。
+
 ## Boolean 演算子
 
 ::: tip 演算子の読み方
@@ -97,10 +109,11 @@ OK RESULTS 3 101 205 387
 127.0.0.1:11016> SEARCH articles tech FILTER status = 1
 127.0.0.1:11016> SEARCH articles tech FILTER views > 1000
 127.0.0.1:11016> SEARCH articles tech FILTER created_at >= 1704067200
+127.0.0.1:11016> SEARCH articles tech FILTER deleted_at IS NULL
 ```
 
 ::: warning フィルタ対象カラムは設定が必要
-`FILTER` で使えるのは、設定ファイルの `tables[*].filters` または `tables[*].required_filters` に定義したカラムです。定義していないカラムは、MySQL に存在していても MygramDB の検索時フィルタには使えません。同じカラムを両方に定義できます。`required_filters` は行をインデックスに登録するかどうかを決め、クエリの `FILTER` はリクエストごとに登録済みの行を絞り込みます。
+`FILTER` で使えるのは、設定ファイルの `tables[*].filters` または `tables[*].required_filters` に定義したカラムです。定義していないカラムは、MySQL に存在していてもエラーにはならず、絞り込みにも働きません。どの行にも保存値がないものとして扱われるため、`=`、大小比較、`IS NOT NULL` は何にも一致せず、`!=` と `IS NULL` はすべての行に一致します。同じカラムを両方に定義できます。`required_filters` は行をインデックスに登録するかどうかを決め、クエリの `FILTER` はリクエストごとに登録済みの行を絞り込みます。
 :::
 
 クエリの日時は数値で指定します。`date`、`datetime`、`timestamp` は Unix エポック秒です（`1704067200` は UTC の 2024-01-01 00:00:00）。`time` は符号付きの秒数で、負値や 24時間を超える値も使えます。`required_filters` で使う ISO 8601 などの文字列は、クエリの `FILTER` にそのまま指定しないでください。
@@ -113,7 +126,7 @@ OK RESULTS 3 101 205 387
 
 ### フィルタ演算子
 
-`FILTER` では `=`、`!=` / `<>`、`>`、`>=`、`<`、`<=` を使えます。それぞれに英字の別名（`EQ`、`NE`、`GT`、`GTE`、`LT`、`LTE`）があります。一覧は[サポートされる演算子](/ja/docs/query-syntax#%E3%82%B5%E3%83%9B%E3%82%9A%E3%83%BC%E3%83%88%E3%81%95%E3%82%8C%E3%82%8B%E6%BC%94%E7%AE%97%E5%AD%90)を参照してください。
+`FILTER` では `=`、`!=` / `<>`、`>`、`>=`、`<`、`<=` を使えます。それぞれに英字の別名（`EQ`、`NE`、`GT`、`GTE`、`LT`、`LTE`）があります。さらに、値を取らない `IS NULL` と `IS NOT NULL` も使えます。`c = NULL` はカラムを文字列 `NULL` と比較するため、値がないことを調べるには `IS NULL` を使ってください。一覧は[サポートされる演算子](/ja/docs/query-syntax#%E3%82%B5%E3%83%9B%E3%82%9A%E3%83%BC%E3%83%88%E3%81%95%E3%82%8C%E3%82%8B%E6%BC%94%E7%AE%97%E5%AD%90)を参照してください。
 
 ## ソート
 
@@ -142,7 +155,7 @@ OK RESULTS 3 101 205 387
 127.0.0.1:11016> SEARCH articles "machine learning" SORT _score DESC LIMIT 10
 ```
 
-BM25 は、クエリ時に語句頻度（TF）と逆文書頻度（IDF）を計算します。`bm25.k1`（デフォルト `1.2`）と `bm25.b`（デフォルト `0.75`）で調整できます。`SORT _score` には `bm25.enable: true` が必要です。詳細は [BM25 関連度スコアリング](/ja/docs/query-syntax#bm25-%E9%96%A2%E9%80%A3%E5%BA%A6%E3%82%B9%E3%82%B3%E3%82%A2%E3%83%AA%E3%83%B3%E3%82%AF%E3%82%99-sort-score)を参照してください。
+BM25 は、クエリ時に語句頻度（TF）と逆文書頻度（IDF）を計算します。`bm25.k1`（デフォルト `1.2`）と `bm25.b`（デフォルト `0.75`）で調整できます。`SORT _score` には検索語と `bm25.enable: true` が必要です。詳細は [BM25 関連度スコアリング](/ja/docs/query-syntax#bm25-%E9%96%A2%E9%80%A3%E5%BA%A6%E3%82%B9%E3%82%B3%E3%82%A2%E3%83%AA%E3%83%B3%E3%82%AF%E3%82%99-sort-score)を参照してください。
 
 ## ハイライト
 
@@ -187,9 +200,11 @@ OK FACET <returned_value_count> <total_distinct_values>
 
 ヘッダーの 1つ目の件数はこのページで返す値の数、2つ目はクエリに該当する異なる値の総数です。2つ目には、`LIMIT` や `OFFSET` で省略された値も含まれます。各値とドキュメント件数はタブで区切られ、空行でレスポンスが終わります。件数が同じ値も安定した順序で並ぶため、リクエストごとにページ内の並びが入れ替わることはありません。
 
-集計対象をクエリで絞る場合は、`SEARCH` と同じ AND/NOT/FILTER/LIMIT 句を使えます。
+検索語を省略すると、インデックス済みのすべての行を `FILTER` で絞り込んだものが集計対象になります。集計対象をクエリで絞る場合は、`AND`、`NOT`、`FILTER`、`LIMIT`、`OFFSET` の各句を使えます。`SORT`、`HIGHLIGHT`、`FUZZY` は `FACET` では使えず、`ERROR 3000 FACET: Unknown clause: <token>` になります。
 
-FACET は HTTP でも `POST /tables/{identity}/facet` から利用できます。HTTP ボディでは `column`、任意の `q`、任意の `filters`、任意の `limit` を指定します。
+`FACET` も `SEARCH` と同じ可用性の確認を受けます。ダンプのロード中は `ERROR 6028`、テーブルが同期中、またはまだ初期データがない間は `ERROR 6029` を返します（[テーブルの可用性](/ja/docs/query-syntax#テーブルの可用性)を参照）。
+
+FACET は HTTP でも `POST /tables/{identity}/facet` から利用できます。HTTP ボディでは `column`、任意の `q`、任意の `mode`、任意の `filters`、任意の `limit`、任意の `offset` を指定します。
 
 ## 同義語展開
 
@@ -214,6 +229,8 @@ ID を返さず、件数だけを取得します。
 127.0.0.1:11016> COUNT articles golang AND tutorial
 OK COUNT 42
 ```
+
+検索語は省略できます。`COUNT articles FILTER status = 1` は、フィルタを通過したインデックス済みのすべての行を数えます。
 
 ## 実用例
 
@@ -243,7 +260,7 @@ OK COUNT 42
 
 ## HTTP API
 
-`SEARCH`、`COUNT`、`FACET`、ドキュメント GET は `/tables/{identity}/...` のルート形式で HTTP からも利用できます。HTTP の `q` はデフォルトでリテラル検索です。意図した Boolean 式を送る場合だけ `"mode": "boolean"` を指定してください。
+`SEARCH`、`COUNT`、`FACET`、ドキュメント GET は `/tables/{identity}/...` のルート形式で HTTP からも利用できます。HTTP の `q` はデフォルトでリテラル検索です。意図した Boolean 式を送る場合だけ `"mode": "boolean"` を指定してください。`q` は `/search`、`/count`、`/facet` のいずれでも省略できます。省略すると `mode` の値にかかわらず検索語のないクエリになります（`mode` の検証は行われます）。空文字列または空白だけの `q` は、エラーコード 3000、メッセージ `Field 'q' must be non-empty` の `400` を返します。
 
 ```bash
 curl -X POST http://localhost:8080/tables/articles/search \
@@ -261,7 +278,13 @@ curl -X POST http://localhost:8080/tables/articles/facet \
 curl -X POST http://localhost:8080/tables/articles/search \
   -H "Content-Type: application/json" \
   -d '{"q": "golang AND tutorial", "mode": "boolean", "limit": 10}'
+
+curl -X POST http://localhost:8080/tables/articles/search \
+  -H "Content-Type: application/json" \
+  -d '{"filters": {"status": 1, "deleted_at": {"op": "IS NULL"}}, "limit": 20}'
 ```
+
+`filters` は、等価比較なら `{"col": value}`、演算子を指定するなら `{"col": {"op": "<OP>", "value": value}}` の形で渡します。`IS NULL` と `IS NOT NULL` は `value` を取りません。それ以外の演算子で `value` がないと、`3006 Missing filter value for column: <col>` を返します。
 
 2つ以上の DB を設定している場合は `/tables/app_db.articles/...` のように指定します。`SET`、`SHOW VARIABLES`、`SYNC`、`DUMP` などの管理系コマンドは TCP/CLI 専用です。
 

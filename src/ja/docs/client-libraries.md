@@ -34,8 +34,8 @@ v1.11 と v1.12 のサーバーには、`mygramdb-client` 1.7.0（Node.js）、`
 クライアントライブラリは MygramDB サーバーへコマンドを送るための薄いラッパーです。既存データがまだ読み込まれていない場合は、先に `SYNC <table>` を実行してください。詳しくは [SYNC コマンド](/ja/docs/sync-command) を参照してください。
 :::
 
-::: warning C/C++ プログラムの再ビルド
-共有ライブラリの soname は 2（`VERSION 2.0.0`）で、公開検索式構造体のレイアウトが変わりました。現在のヘッダーでネイティブプログラムを再ビルドしてリンクし直してください。C/C++ API は [libmygramclient](/ja/docs/client-library) を参照してください。
+::: info C/C++ の ABI
+共有ライブラリは `VERSION 2.1.0`、soname は 2 です。以前の 2.x ライブラリに対してビルドしたプログラムは、再ビルドなしでそのまま動作します。再ビルドと再リンクが必要なのは、soname 1 に対してビルドしたプログラムだけです。C/C++ API は [libmygramclient](/ja/docs/client-library) を参照してください。
 :::
 
 ## 共通の考え方

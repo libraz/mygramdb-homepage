@@ -80,10 +80,10 @@
     <text class="h" x="56" y="415">results</text>
     <text class="s" x="500" y="121">query text becomes an AST</text>
     <text class="s" x="250" y="331"><tspan class="mono">partial_sort</tspan> if K &lt; 50%</text>
-    <text class="s" x="250" y="373">large OFFSET still scans</text>
+    <text class="s" x="250" y="373">applied after the sort</text>
     <text class="s" x="250" y="415">returned to the client</text>
     <text class="s" x="24" y="472">DEBUG reports the candidate count after each stage — the field names above are what it prints.</text>
-    <text class="s" x="24" y="494">Put the most restrictive term first: filters narrow an existing candidate set, they cannot seed one.</text>
+    <text class="s" x="24" y="494">Put the most restrictive term first. A query without search text starts from every indexed row, and FILTER narrows it.</text>
   </g>
 
   <g data-i18n="ja">
@@ -100,9 +100,9 @@
     <text class="h" x="56" y="415">結果</text>
     <text class="s" x="500" y="121">クエリ文字列を AST に変換</text>
     <text class="s" x="250" y="331">K &lt; 50% なら <tspan class="mono">partial_sort</tspan></text>
-    <text class="s" x="250" y="373">読み飛ばす分も走査する</text>
+    <text class="s" x="250" y="373">ソート後に適用する</text>
     <text class="s" x="250" y="415">クライアントへ返却</text>
     <text class="s" x="24" y="472">DEBUG は各段階の候補件数を出力します。上のフィールド名がそのまま出力されるキーです。</text>
-    <text class="s" x="24" y="494">最も絞り込みの効く語を先頭に置いてください。フィルタは既存の候補を狭めるだけで、候補を作り出すことはできません。</text>
+    <text class="s" x="24" y="494">最も絞り込みの効く語を先頭に置いてください。検索語のないクエリは全インデックス行から始まり、FILTER が絞り込みます。</text>
   </g>
 </svg>

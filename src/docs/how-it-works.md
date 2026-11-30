@@ -39,7 +39,9 @@ Each n-gram maps to a **posting list** -- a sorted list of document IDs containi
 
 <DocDiagram name="ngram-index" alt="The term “search” is split into the bi-grams se, ea, ar, rc and ch, each mapping to a sorted posting list of DocIDs; documents 1 and 42 appear in every list and survive the intersection." />
 
-Document IDs (DocIDs) are `uint32_t`, supporting up to 4 billion documents per table.
+Document IDs (DocIDs) are `uint32_t`. A table dump holds at most 1 billion documents, so that is the practical per-table limit.
+
+DocIDs are assigned in the order rows are indexed, so they follow primary-key order only while rows arrive in that order. A row inserted out of primary-key order is an exception, and the default sort works harder for it (see step 7 of the search pipeline). Above 65,536 exceptions the server logs `primary_key_order_exceptions_high` once. `SYNC` of the table reassigns DocIDs in primary-key order.
 
 ## Posting List Compression
 
@@ -76,11 +78,18 @@ A search query flows through a series of stages:
 
 4. **NOT filter** -- Documents matching NOT terms are removed from the candidate set.
 
-5. **Column filters** -- Filter conditions (e.g., `category = 'science'`) are evaluated. When the candidate set is small, filters are applied per-document. When the filter is highly selective, a bitmap fast path intersects the filter bitmap directly.
+5. **Column filters** -- Filter conditions (e.g., `category = 'science'`) are evaluated against the candidate set. Each condition can be decided in one of two ways. The bitmap path reads a bitmap from the filter index and intersects it with the candidates (or subtracts it, for `!=` and `IS NULL`). The per-document path fetches each candidate's stored value and compares it. Both give the same rows; they differ in cost.
+   - `=`, `!=`, `IS NULL` and `IS NOT NULL` always run on bitmaps first, because the filter index already holds one bitmap per value and one per column for presence.
+   - Ordering operators (`>`, `>=`, `<`, `<=`) run after those, on the candidates that remain. With fewer than 4,096 candidates they are checked per document, since a few comparisons cost less than building a bitmap. From 4,096 candidates up they run on bitmaps: a range bitmap is built from the stored values inside the range, so its cost does not grow with the candidate count.
+   - If a bitmap cannot be allocated, every condition falls back to the per-document check. The rows returned do not change.
+
+   Ordering matters for speed. In an in-process benchmark (Release build, 2,000,000 synthetic rows, Apple M5 Max, excluding network, protocol parsing and response formatting), a range covering about half of a high-cardinality column cost about 25 ms when 4,096 or more candidates remained. An equality that narrowed the set to a few thousand rows or fewer, followed by the same kind of range, took about 0.1 ms or less.
 
 6. **verify_text** -- Optional post-filter that checks candidates against stored normalized text to eliminate false positives (see below).
 
-7. **Sort and paginate** -- Results are sorted by the requested column and sliced to the requested OFFSET/LIMIT.
+7. **Sort and paginate** -- Results are sorted by the requested column and sliced to the requested OFFSET/LIMIT. The default order and `SORT <primary key>` do not sort the whole match set. DocIDs mostly follow primary-key order already, so only the matches whose DocIDs are out of primary-key order are sorted and then merged with the rest. The page is the same one a full sort would return. If a primary key disappears mid-request (a concurrent delete), the request falls back to a full sort.
+
+**Queries without search text.** When no search text precedes the first clause (`SEARCH articles FILTER category = 'science'`, or `COUNT` and `FACET` the same way), there is nothing to tokenize. Steps 2 and 3 are skipped and the candidate set starts as every indexed row. `FILTER` conditions narrow it, and rows matching a `NOT` term are removed. The other steps run as usual. These queries neither consult nor fill the query cache; the answer always comes from the current index. They suit list pages and filtered counts.
 
 A term that appears in several boolean branches is looked up once. Boolean evaluation, NOT filtering, synonym expansion, and verification share that one deduplicated lookup. Ordinary `NOT` clauses subtract matches from the candidate set; only an expression that needs the complement of a set enumerates all DocIDs. Under `memory.verify_text`, excluded terms are checked against stored text before a document is removed.
 
@@ -101,7 +110,7 @@ A **false positive** is a document that survived the n-gram intersection but doe
 | "quantum mechanics" | Yes | Yes |
 | "quantify antum" | Yes (`qu`, `ua` from "quantify"; `an`, `nt`, `tu`, `um` from "antum") | No |
 
-Without verification, the query `"quantum"` returns approximately 58,000 candidates on 1.1M Wikipedia articles. With `verify_text: all`, the normalized query is checked as a substring of each candidate's normalized text, leaving 1,961 matches. MySQL FULLTEXT returned the same count for this tested query; `verify_text` does not promise MySQL FULLTEXT semantics for all queries.
+Without verification, the query `"quantum"` on 1.1M Wikipedia articles returns every document that contains all six bi-grams, including the false positives. With `verify_text: all`, the normalized query is checked as a substring of each candidate's normalized text, leaving 1,961 matches. MySQL FULLTEXT returned the same count for this tested query; `verify_text` does not promise MySQL FULLTEXT semantics for all queries.
 
 MygramDB retains normalized text in memory for features such as highlighting. When `verify_text` applies to a query, each candidate's stored text is checked for an actual substring match after the posting list intersection. False positives are discarded.
 
@@ -117,7 +126,7 @@ Use `verify_text: all` when normalized substring verification is required. It do
 
 ## Cache and Invalidation
 
-MygramDB caches search results at the query level. Its invalidation metadata records the dependencies of each entry, so a row change can remove affected entries without flushing a whole table.
+MygramDB caches search results at the query level. Queries without search text neither consult nor fill the cache. For the rest, invalidation metadata records the dependencies of each entry, so a row change can remove affected entries without flushing a whole table.
 
 ::: tip What is cache invalidation?
 **Invalidation** is discarding cached results when the underlying data changes, so a stale answer is never served. MygramDB looks at which n-grams a changed row touches and drops only the cached queries that involve them.

@@ -1,6 +1,6 @@
 ---
 title: MygramDB HTTP API - RESTful JSON 検索エンドポイント
-description: MygramDB の RESTful JSON API リファレンス。検索、ドキュメント GET、/info、Prometheus /metrics、ヘルスプローブ、レプリケーションステータス、CORS、curl/JS/Python のクライアント例。
+description: MygramDB の RESTful JSON API リファレンス。検索、カウント、ファセット、ドキュメント GET、/info、Prometheus /metrics、ヘルスプローブ、レプリケーションステータス、CORS、curl/JS/Python のクライアント例。
 head:
   - - meta
     - name: keywords
@@ -113,18 +113,28 @@ Content-Type: application/json
 
 | フィールド | 型 | 必須 | 説明 |
 |-----------|-----|------|------|
-| `q` | string | はい | 検索テキスト。`mode` が `"boolean"` でない限りリテラルとして扱う |
-| `mode` | string | いいえ | `"literal"`（デフォルト）または `"boolean"` |
+| `q` | string | いいえ | 検索テキスト。`mode` が `"boolean"` でない限りリテラルとして扱う。省略すると検索テキストなしのクエリになり、`filters` で絞り込んだうえで、インデックス済みの全行が対象になる |
+| `mode` | string | いいえ | `"literal"`（デフォルト）または `"boolean"`。`q` を省略しても検証される |
 | `filters` | object | いいえ | スカラー値、または `{ "op": "...", "value": ... }` 形式のフィルタ条件 |
-| `limit` | integer | いいえ | 返す最大結果数（デフォルト: 100、最大: 1000） |
-| `offset` | integer | いいえ | スキップする結果数（デフォルト: 0） |
-| `sort` | object | いいえ | ソート設定（例: `{"column": "_score", "order": "DESC"}`） |
+| `limit` | integer | いいえ | 返す最大結果数（デフォルト: `api.default_limit`。設定しなければ 100、最大: 1000） |
+| `offset` | integer | いいえ | スキップする結果数（デフォルト: 0、範囲: 0-4294967295） |
+| `sort` | object | いいえ | ソート設定（例: `{"column": "_score", "order": "DESC"}`）。デフォルトは主キーの `DESC` |
 | `highlight` | object | いいえ | ハイライト設定（下記参照）。指定すると各結果に `highlight` スニペット文字列が付きます |
 | `fuzzy` | integer | いいえ | あいまい検索の編集距離（`1` または `2`） |
 
-`sort.column` を省略すると主キーでソートします。カラム名を指定する場合は、`order: "ASC"` または `"DESC"` と組み合わせます。たとえば `{ "sort": { "column": "created_at", "order": "DESC" } }` のように指定します。
+`api.default_limit` には 5 から 1000 を指定できます。リクエストの `limit` は 1 から 1000 の整数で指定します。1000 を超える値は `400 Bad Request` と `error_code: 3000` になり、整数以外の値と 1 未満の値は `error_code: 3008` で拒否されます。`offset` が 0 から 4294967295 の整数でない場合は `error_code: 3009` になります。
 
-`limit` は 1～1000 の範囲で指定します。1000 を超える値と 64 件を超えるフィルタ条件は `400 Bad Request` と `error_code: 3000` になります。整数以外の `limit` と 1 未満の値は `error_code: 3008` で拒否されます。
+`sort.column` を省略すると主キーでソートします。`order` は `"ASC"` または `"DESC"`（大文字小文字は区別しません）で、デフォルトは `DESC` です。カラム名を指定する場合は、たとえば `{ "sort": { "column": "created_at", "order": "DESC" } }` のように指定します。指定できるのはフィルタカラムか主キーのカラムです。
+
+`q` を指定していて、中身が空または Unicode 空白だけの場合は拒否されます（下のエラー例を参照）。検索テキストなしで検索するときは、フィールド自体を省略してください。
+
+`q` がない場合、次の 3つの句は拒否されます。チェックはこの順に行われます。
+
+| 句 | ステータス | `error` | `error_code` |
+|----|-----------|---------|--------------|
+| `highlight` | 400 | `HIGHLIGHT requires search text` | 3000 |
+| `fuzzy` | 400 | `FUZZY requires search text` | 3000 |
+| `sort.column` が `"_score"` | 400 | `SORT _score requires search text` | 3007 |
 
 ### リテラル検索と Boolean 検索
 
@@ -152,7 +162,7 @@ HTTP では、デフォルトで `q` をリテラルな検索テキストとし�
 
 `limit`、`offset`、`sort`、`filters`、`highlight`、`fuzzy` は JSON フィールドで指定してください。`q` にこれらの制御句は書けません。リテラルモードでは `LIMIT` や `SORT` のような文字列も検索テキストの一部として扱われます。
 
-各フィルタはスカラー値（デフォルトでは等価比較）または演算子オブジェクトで指定できます。オブジェクト形式では `value` が必須で、`op` は省略すると `EQ` になります。指定する場合、`op` は文字列でなければなりません。
+各フィルタはスカラー値（デフォルトでは等価比較）または演算子オブジェクトで指定できます。オブジェクト形式では、`IS NULL` と `IS NOT NULL` を除くすべての演算子で `value` が必須です。`op` は省略すると `EQ` になります。指定する場合、`op` は文字列でなければなりません。
 
 ```json
 {
@@ -164,6 +174,30 @@ HTTP では、デフォルトで `q` をリテラルな検索テキストとし�
 ```
 
 利用できる演算子は `EQ`、`NE`、`GT`、`GTE`、`LT`、`LTE` です（記号形式も利用できます）。`op` が文字列でない場合は `400 Bad Request` と `error_code: 3006`（`kQueryInvalidFilter`）になります。符号なし JSON 整数は 64 ビット値のまま扱われるため、`INT64_MAX` を超える符号なし `BIGINT` もラップアラウンドせず比較されます。
+
+カラムに値があるかどうかを調べるには、`value` を付けずに `IS NULL` または `IS NOT NULL` を指定します。
+
+```json
+{
+  "filters": {
+    "archived_at": { "op": "IS NULL" },
+    "category": { "op": "IS NOT NULL" }
+  }
+}
+```
+
+演算子は大文字小文字を区別せず、単語の間にはスペースをちょうど 1つ入れ、前後には入れません。`"IS  NULL"`、`" IS NULL"`、`"ISNULL"` は `3006` と `Invalid filter operator: <op>` を返します。これらの演算子に `value` キーを付けると、`null` であっても `3006` と `Filter operator IS NULL does not take a value for column: <col>` を返します（`IS NOT NULL` のときはメッセージ中の演算子名が `IS NOT NULL` になります）。それ以外の演算子で `value` がない場合は、`3006` と `Missing filter value for column: <col>` を返します。`IS NULL` は、そのカラムに保存された値がない行に一致します。ロード時にカラムの型へ変換できなかった値も含みます。`IS NOT NULL` は残りの行に一致します。設定済みのフィルタカラムではない名前に対しては、`IS NULL` がすべての行に、`IS NOT NULL` がどの行にも一致しません。TCP と共通のフィルタ句は[クエリ構文](/ja/docs/query-syntax)で説明しています。
+
+`filters` の上限:
+
+| ルール | 上限 | エラー |
+|--------|------|--------|
+| 条件の数 | 64 | `3000` |
+| 値の型 | 文字列、整数、浮動小数点数、真偽値 | `3006` |
+| 値の長さ | 1024 バイト | `3006` |
+| カラムあたりの条件数 | 1（`filters` は JSON オブジェクト） | 表現できない |
+
+文字列以外の値は、比較の前に文字列へ変換されます。真偽値は `"1"` と `"0"` になります。1つのカラムに複数の条件を課すには、TCP の `FILTER` 句を使ってください。
 
 Boolean モードでは TCP API と同じ Unicode 空白のトークナイザーを使います。たとえば全角スペース（U+3000）は ASCII のスペースと同じく語の区切りになります。
 
@@ -193,14 +227,16 @@ Boolean モードでは TCP API と同じ Unicode 空白のトークナイザー
 }
 ```
 
-**エラーレスポンス (400 Bad Request):**
+**エラーレスポンス (400 Bad Request)（`q` が空、または空白だけの場合）:**
 
 ```json
 {
-  "error": "Missing required field: q",
+  "error": "Field 'q' must be non-empty",
   "error_code": 3000
 }
 ```
+
+`/count` と `/facet` も、このような `q` に対して同じエラーを返します。
 
 **エラーレスポンス (500 Internal Server Error):**
 
@@ -241,8 +277,7 @@ Content-Type: application/json
 
 ### POST /tables/{identity}/count
 
-全文クエリと任意のフィルタに一致するドキュメント数をカウントします。COUNT は合計件数のみを返します。
-ページネーション、ハイライト、あいまい検索、`_score` ソートは検索専用の機能であり、このエンドポイントでは拒否されます。
+全文クエリと任意のフィルタに一致するドキュメント数をカウントします。`q`、`mode`、`filters` の扱いは `/search` と同じで、`q` がない場合は `filters` を通過するインデックス済みの全行が対象になります。COUNT は合計件数のみを返します。`limit`、`offset`、`sort`、`highlight`、`fuzzy` は検索専用の機能であり、このエンドポイントでは `400` と `error_code: 3000` で拒否されます。
 
 **リクエスト:**
 
@@ -276,10 +311,10 @@ Content-Type: application/json
 | フィールド | 型 | 必須 | 説明 |
 |-----------|----|------|------|
 | `column` | string | はい | 集計対象のフィルタカラム |
-| `q` | string | いいえ | ファセット対象を絞る検索クエリ |
+| `q` | string | いいえ | ファセット対象を絞る検索クエリ。省略するとインデックス済みの全行の値を一覧します。空または空白だけの `q` は `400` と `error_code: 3000` になります |
 | `mode` | string | いいえ | `q` の `"literal"`（デフォルト）または `"boolean"` |
 | `filters` | object | いいえ | 追加のフィルタ条件 |
-| `limit` | integer | いいえ | 返すファセットバケット数の上限（1-1000） |
+| `limit` | integer | いいえ | 返すファセットバケット数の上限（1-1000、デフォルト: `api.default_limit`） |
 | `offset` | integer | いいえ | スキップするファセットバケット数（デフォルト: 0） |
 
 `sort`、`highlight`、`fuzzy` は FACET ではサポートされず、指定するとエラーになります。FACET のカラム名の構文が不正な場合は `400 Bad Request` と `error_code: 3000` を返します。名前の形式が正しくても、設定済みのフィルタカラムがなければ `400` と `error_code: 4000` を返します。
@@ -371,6 +406,14 @@ GET /tables/app_db.threads/thread_12345 HTTP/1.1
   "error_code": 4004
 }
 ```
+
+その他のエラー:
+
+| ステータス | `error_code` | 条件 |
+|-----------|--------------|------|
+| 404 | 4007 | テーブル識別子を解決できない（複数 DB 構成で修飾なしの名前を指定した場合を含む） |
+| 503 | 6028 | サーバーがダンプをロード中 |
+| 503 | 6029 | テーブルが同期中、またはまだ初期データがない |
 
 ### GET /info
 
@@ -622,15 +665,51 @@ GET /health HTTP/1.1
 
 ライブネスプローブです。HTTP サーバープロセスが稼働していれば、ロード中やレプリケーションの縮退中でも `200 OK` を返します。
 
+```json
+{ "status": "alive", "timestamp": 1699000000 }
+```
+
 ### GET /health/ready
 
 トラフィック制御用のレディネスプローブです。次の条件がすべて満たされる場合だけ `200 OK` を返します。
 
-- 初期データの読み込みが完了し、サーバーがロード中ではない。
+- 設定済みのすべてのテーブルで初期データの読み込みが完了し、サーバーがロード中ではない。
 - `SYNC` が実行中ではない。
 - 設定済みのレプリケーションを利用できる。
 
-満たされない場合は `503 Service Unavailable` を返します。JSON 本文には `data_initialized`、`loading`、`status`（`"ready"` または `"not_ready"`）が含まれます。テーブル読み取りルート（`search`、`count`、`facet`、ドキュメント GET）も、対象テーブルの同期中は `503` を返します。
+満たされない場合は `503 Service Unavailable` を返します。テーブル読み取りルート（`search`、`count`、`facet`、ドキュメント GET）も、対象テーブルの同期中は `503` を返します。
+
+```json
+{
+  "loading": false,
+  "data_initialized": true,
+  "replication_running": true,
+  "replication_starting": false,
+  "replication_paused_for_dump": false,
+  "sync_in_progress": false,
+  "replication_last_error": "",
+  "replication_last_error_code": 0,
+  "replication_crc_errors": 0,
+  "replication_schema_incompatible": false,
+  "replication_last_applied_unixtime": 1699000000,
+  "replication_seconds_since_last_applied": 2,
+  "status": "ready",
+  "timestamp": 1699000002
+}
+```
+
+`loading`、`data_initialized`、`status`（`"ready"` または `"not_ready"`）、`timestamp`（Unix 秒）は常に含まれます。`replication_*` フィールドは、レプリケーションを設定した MySQL ビルドにだけ含まれます。一覧は[ルート仕様](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#get-healthready)を参照してください。`replication_crc_errors` と `replication_schema_incompatible` は、さらに管理トークンが受理された場合だけ含まれます。
+
+`status` が `"not_ready"` のときは、本文に `reason` も含まれます。最初に該当した条件を表す固定の文字列です。テーブルの初回データ読み込みが済んでいない場合は、レプリケーション関連の理由より先に、次のいずれかが報告されます。
+
+| `reason` | 条件 |
+|----------|------|
+| `Initial load failed and needs operator action` | 自動ロードが成功しないまま終了したテーブルがある |
+| `Initial load failed and will be retried` | 初期データが不完全で、自動ローダーがバックオフ中、またはメモリ不足やワーカースレッド不足による拒否の後で待機している |
+| `Initial load is in progress` | 初期データが不完全で、自動ローダーが動作中 |
+| `Initial data has not been loaded` | 初期データが不完全で、自動ロードが動作していない |
+
+それ以外の理由には、ダンプのロード（`Server is loading`）、`SYNC`（`SYNC is in progress`）、レプリケーションの障害があります。全一覧と優先順位は[ルート仕様](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#get-healthready)にあります。
 
 `/health`、`/health/live`、`/health/ready` はレート制限の対象外であるため、プローブに `429` を返しません。詳細なスナップショットを構築する `/health/detail` は引き続きレート制限の対象です。
 
@@ -638,9 +717,15 @@ GET /health HTTP/1.1
 Kubernetes では `/health/live` を Liveness Probe、`/health/ready` を Readiness Probe に使ってください。`live` は「プロセスを再起動すべきか」、`ready` は「検索トラフィックを流してよいか」を見るためのものです。
 :::
 
+::: warning トラフィックはレディネスで制御する
+ポートが開いていても、サーバーがクエリに答えられるとは限りません。コンテナのヘルスチェックは通常 `/health/live` を確認しますが、これはデータの読み込み中でも `200` を返します。`/health/ready` が `200` を返してから、そのインスタンスにトラフィックを流してください。
+:::
+
 ### GET /health/detail
 
 詳細な監視スナップショットです。`"status": "healthy"` または `"status": "degraded"` を含む `200 OK` を返します。ロードバランサーのレディネス判定には、このエンドポイントではなく `/health/ready` を使ってください。
+
+`status` が `"healthy"` になるのは、`/health/ready` が ready を返す場合だけで、それ以外は `"degraded"` です。degraded の本文には、`/health/ready` と同じ文字列の `reason` が含まれます。自動の初期ロード中は、初期化されていないテーブルがある間、最上位の `status` は `"degraded"` になります。一方、`components.server.status` は `"ready"`、`components.server.loading` は `false` のままです。この 2つのフィールドが表すのは、ダンプのロードだけです。
 
 このルートは公開されていますが、`api.admin_token` が設定されている場合、`current_gtid`、`processed_events`、`queue_size`、`crc_errors`、`schema_incompatible` を返すのは、有効な `Authorization: Bearer <token>` を付けたリクエストだけです。`/health/ready` も、管理トークンが受理されない場合は `replication_crc_errors` と `replication_schema_incompatible` を省略します。
 
@@ -682,7 +767,7 @@ Authorization: Bearer <token>
   "replication": {
     "enable": true
   },
-  "notes": "機密情報はHTTP経由では提供されません。安全な接続上で CONFIG SHOW を利用してください。"
+  "notes": "Sensitive configuration values are redacted over HTTP. Use CONFIG SHOW over a secured connection for details."
 }
 ```
 
@@ -863,14 +948,38 @@ for doc in data['results']:
 |--------|------|
 | 200 | 成功 |
 | 400 | 不正なリクエスト（無効な入力） |
-| 401 | 未認証（`/config`、`/replication/status`、`/optimize` などの管理ルートに必要な Bearer トークンがない、または無効） |
+| 401 | 未認証（`/config`、`/replication/status`、`/optimize` などの管理ルートに必要な Bearer トークンがない、または無効。`error_code: 7`） |
 | 403 | 禁止（送信元 IP が許可されていない） |
 | 404 | 見つかりません（ドキュメントがない場合は `error_code: 4004`、複数 DB 構成で修飾なしの名前を指定した場合など、テーブル名を解決できない場合は `4007`） |
 | 413 | Payload Too Large（リクエスト本文が `api.http.max_body_bytes` を超過） |
 | 415 | Unsupported Media Type（POST 本文に `Content-Type: application/json` がない。`error_code: 6007`） |
-| 429 | リクエスト過多（レート制限を超過） |
+| 429 | リクエスト過多（レート制限を超過。`error_code: 6030`） |
 | 500 | 内部サーバーエラー |
-| 503 | サービス利用不可（`GET /config` の設定未読み込みは `error_code: 6026`）、機能無効、MySQL 非対応ビルドでのレプリケーション要求（`error_code: 4`）、またはテーブル同期中 |
+| 503 | サービス利用不可: ダンプのロード中（`error_code: 6028`）、テーブルの同期中または初期データなし（`error_code: 6029`）、`GET /config` の設定未読み込み（`error_code: 6026`）、MySQL 非対応ビルドでのレプリケーション要求（`error_code: 4`） |
+
+テーブルルートへのリクエストは、ダンプのロード（`503`、`6028`）、テーブルの解決（`404`、`4007`）、同期（`503`、`6029`）、初期データ（`503`、`6029`）の順にチェックされます。`search`、`count`、`facet`、ドキュメント GET のすべてに同じチェックが適用されます。2つの `6029` のメッセージは、リクエストが修飾名と修飾なしの名前のどちらを使ったかにかかわらず、`<database>.<table>` 形式のキーでテーブルを示します。初期データを受け取っていないテーブルは、次のレスポンスを返します。
+
+```json
+{
+  "error": "Table 'app_db.articles' has no initial data yet, please try again later",
+  "error_code": 6029
+}
+```
+
+レプリケーションが有効な場合、実行中の `SYNC` は設定済みのすべてのテーブルの読み取りを止めます。無効な場合は、同期中のテーブルだけです。これらの `503` は、時間を置いて再試行するか、`/health/ready` が通るまで待ってください。
+
+認証情報が受理されないまま管理ルートを呼ぶと、`WWW-Authenticate: Bearer` を付けた `401` と次の本文を返します。
+
+```json
+{
+  "error": "Administrative endpoint requires a valid bearer token",
+  "error_code": 7
+}
+```
+
+レート制限を超えたリクエストは、`error_code: 6030` とメッセージ `Rate limit exceeded` を含む `429` になります。`/health`、`/health/live`、`/health/ready` は対象外なので、プローブがこれを受け取ることはありません。`/health/detail`、`/metrics`、CORS プリフライトを含むそれ以外のルートは、TCP サーバーと共有するクライアントごとのバケットを使います。
+
+ステータスコードはエラーコードに従います。`3000`-`3999` と `4000`-`4999` は `400` です（`4004` と `4007` は `404`）。`6026`-`6030` は `503` です（レート制限されたリクエストの `6030` は `429`）。`6007` は `415`、`5` は `500` です。全体の対応表は[ルート仕様](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#status-code-mapping)にあります。
 
 ## 監視
 

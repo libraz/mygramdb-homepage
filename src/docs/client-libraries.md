@@ -34,8 +34,8 @@ Use `mygramdb-client` 1.7.0 (Node.js), `mygramdb-client` 1.6.0 (Python), or `go-
 The clients are thin wrappers around MygramDB server commands. If existing rows have not been loaded yet, run `SYNC <table>` first. See [SYNC Command](/docs/sync-command).
 :::
 
-::: warning Rebuild C/C++ programs
-The shared library uses soname 2 (`VERSION 2.0.0`); public search-expression structures changed layout. Rebuild and relink native programs against the current headers. See [libmygramclient](/docs/client-library) for the C/C++ API.
+::: info C/C++ ABI
+The shared library is `VERSION 2.1.0` with soname 2. Programs built against an earlier 2.x library keep working without a rebuild; only programs built against soname 1 need rebuilding and relinking. See [libmygramclient](/docs/client-library) for the C/C++ API.
 :::
 
 ## Shared Concepts

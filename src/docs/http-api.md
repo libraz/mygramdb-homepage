@@ -113,18 +113,28 @@ Content-Type: application/json
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `q` | string | Yes | Search text; treated literally unless `mode` is `"boolean"` |
-| `mode` | string | No | `"literal"` (default) or `"boolean"` |
+| `q` | string | No | Search text; treated literally unless `mode` is `"boolean"`. When absent, the query has no search text and covers every indexed row, narrowed by `filters` |
+| `mode` | string | No | `"literal"` (default) or `"boolean"`. Validated even when `q` is absent |
 | `filters` | object | No | Filter conditions as scalar values or `{ "op": "...", "value": ... }` objects |
-| `limit` | integer | No | Maximum results to return (default: 100, max: 1000) |
-| `offset` | integer | No | Number of results to skip (default: 0) |
-| `sort` | object | No | Sort configuration (e.g., `{"column": "_score", "order": "DESC"}`) |
+| `limit` | integer | No | Maximum results to return (default: `api.default_limit`, which is 100 unless configured; max: 1000) |
+| `offset` | integer | No | Number of results to skip (default: 0; range 0-4294967295) |
+| `sort` | object | No | Sort configuration (e.g., `{"column": "_score", "order": "DESC"}`). Default: primary key, `DESC` |
 | `highlight` | object | No | Highlight configuration (see below). Each result then carries a `highlight` snippet string |
 | `fuzzy` | integer | No | Fuzzy search edit distance (`1` or `2`) |
 
-`limit` must be between 1 and 1000. A value above 1000 or more than 64 filter conditions returns `400 Bad Request` with `error_code: 3000`. A non-integer `limit` or a value below 1 returns `error_code: 3008`.
+`api.default_limit` accepts 5 to 1000. A request `limit` must be an integer between 1 and 1000: a value above 1000 returns `400 Bad Request` with `error_code: 3000`, and a non-integer or a value below 1 returns `error_code: 3008`. An `offset` that is not an integer from 0 to 4294967295 returns `error_code: 3009`.
 
-Omit `sort.column` to sort by the primary key. To sort by a named column, provide that column and `order: "ASC"` or `"DESC"`; for example, `{ "sort": { "column": "created_at", "order": "DESC" } }`.
+Omit `sort.column` to sort by the primary key. `order` is `"ASC"` or `"DESC"` (case-insensitive) and defaults to `DESC`. To sort by a named column, provide that column; for example, `{ "sort": { "column": "created_at", "order": "DESC" } }`. The named column is either a filter column or the primary-key column.
+
+A `q` that is present but empty, or made only of Unicode whitespace, is rejected (see the error example below). Omit the field to search without text.
+
+Without `q`, three clauses are refused. They are checked in this order:
+
+| Clause | Status | `error` | `error_code` |
+|--------|--------|---------|--------------|
+| `highlight` | 400 | `HIGHLIGHT requires search text` | 3000 |
+| `fuzzy` | 400 | `FUZZY requires search text` | 3000 |
+| `sort.column` of `"_score"` | 400 | `SORT _score requires search text` | 3007 |
 
 ### Literal and Boolean Search
 
@@ -152,7 +162,7 @@ HTTP treats `q` as literal text by default. For example, `"AND"` and `"LIMIT"` a
 
 Use JSON fields for `limit`, `offset`, `sort`, `filters`, `highlight`, and `fuzzy`. `q` never accepts those control clauses; in literal mode, text such as `LIMIT` or `SORT` remains part of the search text.
 
-Each filter can use a scalar value (which defaults to equality) or an operator object. The object form requires a `value`; `op` is optional and defaults to `EQ`, but when present it must be a string, for example:
+Each filter can use a scalar value (which defaults to equality) or an operator object. For every operator except `IS NULL` and `IS NOT NULL`, the object form requires a `value`; `op` is optional and defaults to `EQ`, but when present it must be a string, for example:
 
 ```json
 {
@@ -164,6 +174,30 @@ Each filter can use a scalar value (which defaults to equality) or an operator o
 ```
 
 Supported operators are `EQ`, `NE`, `GT`, `GTE`, `LT`, and `LTE` (their symbolic forms are also accepted). A non-string `op` is rejected with `400 Bad Request` and `error_code: 3006` (`kQueryInvalidFilter`). Unsigned JSON integers retain their 64-bit value, so an unsigned `BIGINT` greater than `INT64_MAX` is compared without wrapping.
+
+To test whether a column is present, use `IS NULL` or `IS NOT NULL` without a `value`:
+
+```json
+{
+  "filters": {
+    "archived_at": { "op": "IS NULL" },
+    "category": { "op": "IS NOT NULL" }
+  }
+}
+```
+
+The operator is case-insensitive and takes exactly one space between the words and none around them. `"IS  NULL"`, `" IS NULL"`, and `"ISNULL"` return `3006` with `Invalid filter operator: <op>`. Any `value` key alongside these operators, including `null`, returns `3006` with `Filter operator IS NULL does not take a value for column: <col>` (`IS NOT NULL` in the message for that operator). Any other operator without `value` returns `3006` with `Missing filter value for column: <col>`. `IS NULL` matches rows with no stored value for the column, including a value that could not be converted to the column's type at load time; `IS NOT NULL` matches the rest. On a name that is not a configured filter column, `IS NULL` matches every row and `IS NOT NULL` none. The filter clause shared with TCP is described in [Query Syntax](/docs/query-syntax).
+
+Limits on `filters`:
+
+| Rule | Limit | Error |
+|------|-------|-------|
+| Number of conditions | 64 | `3000` |
+| Value type | string, integer, float, or boolean | `3006` |
+| Value length | 1024 bytes | `3006` |
+| Conditions per column | 1 (`filters` is a JSON object) | Not expressible |
+
+Non-string values are converted to strings before comparison: booleans become `"1"` and `"0"`. To combine several conditions on one column, use the TCP `FILTER` clause.
 
 Boolean mode uses the same Unicode whitespace tokenizer as the TCP API. For example, an ideographic space (U+3000) separates terms just like an ASCII space.
 
@@ -193,14 +227,16 @@ Boolean mode uses the same Unicode whitespace tokenizer as the TCP API. For exam
 }
 ```
 
-**Error Response (400 Bad Request):**
+**Error Response (400 Bad Request), for an empty or whitespace-only `q`:**
 
 ```json
 {
-  "error": "Missing required field: q",
+  "error": "Field 'q' must be non-empty",
   "error_code": 3000
 }
 ```
+
+`/count` and `/facet` return the same error for such a `q`.
 
 **Error Response (500 Internal Server Error):**
 
@@ -241,8 +277,7 @@ Content-Type: application/json
 
 ### POST /tables/{identity}/count
 
-Count documents matching a full-text query and optional filters. COUNT returns only the total count; pagination,
-highlighting, fuzzy search, and `_score` sorting are search-only features and are rejected on this endpoint.
+Count documents matching a full-text query and optional filters. `q`, `mode`, and `filters` behave as on `/search`; without `q`, the count covers every indexed row that passes `filters`. COUNT returns only the total count: `limit`, `offset`, `sort`, `highlight`, and `fuzzy` are search-only features and are rejected on this endpoint with `400` and `error_code: 3000`.
 
 **Request:**
 
@@ -276,10 +311,10 @@ Return facet buckets for a column, optionally scoped by a query and filters.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `column` | string | Yes | Filter column to aggregate |
-| `q` | string | No | Search query used to scope the facet |
+| `q` | string | No | Search query used to scope the facet. When absent, values are listed over every indexed row; an empty or whitespace-only `q` is `400` with `error_code: 3000` |
 | `mode` | string | No | `"literal"` (default) or `"boolean"` for `q` |
 | `filters` | object | No | Additional filter conditions |
-| `limit` | integer | No | Maximum number of facet buckets (1-1000) |
+| `limit` | integer | No | Maximum number of facet buckets (1-1000; default: `api.default_limit`) |
 | `offset` | integer | No | Number of facet buckets to skip (default: 0) |
 
 `sort`, `highlight`, and `fuzzy` are not supported by FACET and are rejected. A syntactically invalid facet column name returns `400 Bad Request` with `error_code: 3000`. A well-formed name that does not identify a configured filter column returns `400` with `error_code: 4000`.
@@ -371,6 +406,14 @@ The response contains the primary key and configured filter fields. It does not 
   "error_code": 4004
 }
 ```
+
+Other errors:
+
+| Status | `error_code` | Condition |
+|--------|--------------|-----------|
+| 404 | 4007 | The table identity cannot be resolved, including a bare name under a multi-database configuration |
+| 503 | 6028 | The server is loading a dump |
+| 503 | 6029 | The table is synchronizing, or has no initial data yet |
 
 ### GET /info
 
@@ -622,15 +665,51 @@ GET /health HTTP/1.1
 
 Liveness probe. Returns `200 OK` while the HTTP server process is running, even if the node is still loading or replication is degraded.
 
+```json
+{ "status": "alive", "timestamp": 1699000000 }
+```
+
 ### GET /health/ready
 
 Readiness probe for traffic gating. Returns `200 OK` only when all of these hold:
 
-- Initial data is loaded and the server is not loading.
+- Initial data is loaded for every configured table and the server is not loading.
 - No `SYNC` is running.
 - Configured replication is available.
 
-Otherwise it returns `503 Service Unavailable`. The JSON body includes `data_initialized`, `loading`, and `status` (`"ready"` or `"not_ready"`). Table read routes (`search`, `count`, `facet`, and document `GET`) also return `503` while their table is synchronizing.
+Otherwise it returns `503 Service Unavailable`. Table read routes (`search`, `count`, `facet`, and document `GET`) also return `503` while their table is synchronizing.
+
+```json
+{
+  "loading": false,
+  "data_initialized": true,
+  "replication_running": true,
+  "replication_starting": false,
+  "replication_paused_for_dump": false,
+  "sync_in_progress": false,
+  "replication_last_error": "",
+  "replication_last_error_code": 0,
+  "replication_crc_errors": 0,
+  "replication_schema_incompatible": false,
+  "replication_last_applied_unixtime": 1699000000,
+  "replication_seconds_since_last_applied": 2,
+  "status": "ready",
+  "timestamp": 1699000002
+}
+```
+
+`loading`, `data_initialized`, `status` (`"ready"` or `"not_ready"`), and `timestamp` (Unix seconds) are always present. The `replication_*` fields appear only in MySQL builds with replication configured; [the route specification](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#get-healthready) lists them. `replication_crc_errors` and `replication_schema_incompatible` additionally require accepted admin credentials.
+
+When `status` is `"not_ready"`, the body also carries `reason`, a fixed description of the first condition that applies. A table that is still waiting for its first data load reports one of these, ahead of any replication reason:
+
+| `reason` | Condition |
+|----------|-----------|
+| `Initial load failed and needs operator action` | A table has finished automatic loading without success |
+| `Initial load failed and will be retried` | Initial data is incomplete and the automatic loader is backing off or waiting after a memory or worker-thread refusal |
+| `Initial load is in progress` | Initial data is incomplete and the automatic loader is active |
+| `Initial data has not been loaded` | Initial data is incomplete and no automatic load is active |
+
+The remaining reasons cover a dump load (`Server is loading`), `SYNC` (`SYNC is in progress`), and replication faults. The [route specification](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#get-healthready) gives the full list and precedence.
 
 `/health`, `/health/live`, and `/health/ready` are not rate limited, so a probe is not answered with `429`. `/health/detail` remains rate limited because it builds a detailed snapshot.
 
@@ -638,9 +717,15 @@ Otherwise it returns `503 Service Unavailable`. The JSON body includes `data_ini
 On Kubernetes, wire `/health/live` to the liveness probe and `/health/ready` to the readiness probe. `live` answers "should this process be restarted"; `ready` answers "may search traffic be sent here".
 :::
 
+::: warning Gate traffic on readiness
+An open port does not mean the server can answer queries, and a container health check usually probes `/health/live`, which stays `200` while data is still loading. Send traffic to an instance only after `/health/ready` returns `200`.
+:::
+
 ### GET /health/detail
 
 Detailed monitoring snapshot. Returns `200 OK` with `"status": "healthy"` or `"status": "degraded"`. Use `/health/ready`, not this endpoint, for load balancer readiness decisions.
+
+`status` is `"healthy"` exactly when `/health/ready` would report ready, and `"degraded"` otherwise. A degraded body carries `reason` with the same text as `/health/ready`. During automatic initial loading, the top-level `status` is `"degraded"` while any table is uninitialized, but `components.server.status` stays `"ready"` and `components.server.loading` stays `false`: those two fields describe only a dump load.
 
 The route is open, but when `api.admin_token` is configured it omits `current_gtid`, `processed_events`, `queue_size`, `crc_errors`, and `schema_incompatible` unless the request has a valid `Authorization: Bearer <token>` header. `/health/ready` likewise omits `replication_crc_errors` and `replication_schema_incompatible` without accepted admin credentials.
 
@@ -863,14 +948,38 @@ Invalid JSON, JSON nesting deeper than 32 levels, and malformed Boolean expressi
 |------|-------------|
 | 200 | Success |
 | 400 | Bad Request (invalid input) |
-| 401 | Unauthorized (missing or invalid Bearer token for an administrative route such as `/config`, `/replication/status`, or `/optimize`) |
+| 401 | Unauthorized (missing or invalid Bearer token for an administrative route such as `/config`, `/replication/status`, or `/optimize`; `error_code: 7`) |
 | 403 | Forbidden (source IP is not allowed) |
 | 404 | Not Found (missing document: `error_code: 4004`; unresolved table identity, including a bare name under a multi-database configuration: `4007`) |
 | 413 | Payload Too Large (request body exceeds `api.http.max_body_bytes`) |
 | 415 | Unsupported Media Type (a POST body sent without `Content-Type: application/json`; `error_code: 6007`) |
-| 429 | Too Many Requests (rate limit exceeded) |
+| 429 | Too Many Requests (rate limit exceeded; `error_code: 6030`) |
 | 500 | Internal Server Error |
-| 503 | Service unavailable (`error_code: 6026` when `GET /config` has no loaded configuration), feature not enabled, replication unavailable in a build without MySQL support (`error_code: 4`), or table synchronization in progress |
+| 503 | Service unavailable: dump load in progress (`error_code: 6028`); table synchronizing or without initial data (`error_code: 6029`); `GET /config` with no loaded configuration (`error_code: 6026`); replication unavailable in a build without MySQL support (`error_code: 4`) |
+
+A request to a table route is checked in this order: dump load (`503`, `6028`), table resolution (`404`, `4007`), synchronization (`503`, `6029`), then initial data (`503`, `6029`). The same checks apply to `search`, `count`, `facet`, and the document `GET`. Both `6029` messages name the table by its `<database>.<table>` key, whether the request used the qualified or the bare name. A table that has not received its initial data returns:
+
+```json
+{
+  "error": "Table 'app_db.articles' has no initial data yet, please try again later",
+  "error_code": 6029
+}
+```
+
+With replication enabled, an active `SYNC` gates reads of every configured table; with replication disabled, only the table being synchronized. Retry these `503` responses after a delay, or wait for `/health/ready`.
+
+An administrative route called without accepted credentials returns `401` with `WWW-Authenticate: Bearer` and this body:
+
+```json
+{
+  "error": "Administrative endpoint requires a valid bearer token",
+  "error_code": 7
+}
+```
+
+A rate-limited request returns `429` with `error_code: 6030` and the message `Rate limit exceeded`. `/health`, `/health/live`, and `/health/ready` are exempt, so a probe never receives it. Every other route, including `/health/detail`, `/metrics`, and CORS preflights, shares the per-client bucket with the TCP server.
+
+Status codes follow the error code: `3000`-`3999` and `4000`-`4999` are `400`, except `4004` and `4007`, which are `404`; `6026`-`6030` are `503`, except `6030` on a rate-limited request, which is `429`; `6007` is `415`; `5` is `500`. The [route specification](https://github.com/libraz/mygram-db/blob/main/spec/http-routes.md#status-code-mapping) lists the full mapping.
 
 ## Monitoring
 

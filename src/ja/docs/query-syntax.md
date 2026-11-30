@@ -9,7 +9,7 @@ head:
 
 # クエリ構文ガイド
 
-クエリは、検索語を `AND`、`OR`、`NOT`、括弧、引用符で囲んだフレーズで組み合わせ、続けて `FILTER`、`SORT`、`LIMIT`、`OFFSET` を必要に応じて指定する形式です。このページはリファレンスです。用途別の例は[クエリガイド](/ja/docs/queries)を参照してください。
+クエリは、検索語を `AND`、`OR`、`NOT`、括弧、引用符で囲んだフレーズで組み合わせ、続けて `FILTER`、`SORT`、`LIMIT`、`OFFSET` を必要に応じて指定する形式です。検索語は省略でき、FILTER だけで行を一覧したり数えたりできます。このページはリファレンスです。用途別の例は[クエリガイド](/ja/docs/queries)を参照してください。
 
 ::: info SQL ではありません
 MygramDB のクエリは SQL ではなく、検索用の小さなコマンド言語です。`SEARCH articles mysql FILTER status = 1 LIMIT 10` のように、検索語と検索オプションだけを記述します。
@@ -18,6 +18,7 @@ MygramDB のクエリは SQL ではなく、検索用の小さなコマンド言
 ## 目次
 
 - [基本構文](#基本構文)
+- [検索語のないクエリ](#検索語のないクエリ)
 - [Boolean 演算子](#boolean-演算子)
 - [複雑な Boolean 演算クエリ](#複雑な-boolean-演算クエリ)
 - [演算子の優先順位](#演算子の優先順位)
@@ -38,9 +39,11 @@ MygramDB のクエリは SQL ではなく、検索用の小さなコマンド言
 ### コマンドフォーマット
 
 ```mygram
-SEARCH <table> <query_expression> [FILTER ...] [SORT ...] [LIMIT ...] [OFFSET ...]
-COUNT <table> <query_expression> [FILTER ...]
+SEARCH <table> [<search_text>] [AND ...] [NOT ...] [FILTER ...] [SORT ...] [LIMIT ...] [OFFSET ...]
+COUNT <table> [<search_text>] [AND ...] [NOT ...] [FILTER ...]
 ```
+
+`<search_text>` は検索式で、語、引用符で囲んだフレーズ、Boolean 式のいずれかです。省略できます（[検索語のないクエリ](#検索語のないクエリ)を参照）。キーワードは大文字小文字を区別しませんが、テーブル名とカラム名は区別します。句の順序は自由で、`LIMIT` と `OFFSET` はそれぞれ 1回だけ指定できます。
 
 ::: info テーブル名の指定
 `<table>` は DB 修飾形式 `` `database.table` ``（例: `app_db.articles`）を受け付けます。単一データベース構成（設定しているデータベースが 1つだけ）では、`articles` のような修飾なしのテーブル名も使えます。修飾が必要になるのは 2つ以上のデータベースを設定している場合だけで、その場合、修飾なしの名前は曖昧として拒否されます。
@@ -82,6 +85,28 @@ OK COUNT <number>
 ```mygram
 OK COUNT 42
 ```
+
+---
+
+## 検索語のないクエリ
+
+カラムの値だけでページを一覧したり件数を数えたりするには、検索語を省略します。クエリはインデックスから直接結果を読みます。
+
+```mygram
+SEARCH articles FILTER status = 1 LIMIT 20
+COUNT articles FILTER status = 1
+```
+
+検索語が省略されるのは、テーブル名の後で行が終わるか、句のキーワードがすぐに続く場合です。クエリはインデックス済みのすべての行を対象にし、`FILTER` 条件で絞り込み、`NOT` の語に一致する行を除きます。
+
+- `AND` の語が検索語として働きます。`SEARCH articles AND golang` は `golang` を検索します。
+- 先頭の `NOT` は Boolean 式の開始として扱われます。`SEARCH articles NOT old` の検索語は `NOT old` で、`SEARCH articles FILTER status = 1 NOT old` には検索語がありません。2つは同じ行を返します。
+- 空の引用符は「省略」ではありません。`SEARCH articles ""` は `ERROR 3000 SEARCH requires non-empty search text` を返します。
+- `*` はワイルドカードではなく、通常の検索語です。
+- テーブル名の後ろの空白は検索語になりません。空白だけを引用符で囲んだトークンは検索語になります。
+- クエリキャッシュは読み書きされず、結果は常に現在のインデックスから得られます。DEBUG の出力では `cache: disabled` と表示されます。
+- `HIGHLIGHT`、`FUZZY`、`SORT _score` には検索語が必要です。この順に `ERROR 3000 HIGHLIGHT requires search text`、`ERROR 3000 FUZZY requires search text`、`ERROR 3007 SORT _score requires search text` で拒否されます。
+- `FACET` と HTTP ルートも同じ規則に従います。[クエリガイド](/ja/docs/queries#facet-集計)を参照してください。
 
 ---
 
@@ -231,7 +256,7 @@ SEARCH <table> 'machine learning'
 
 ### エスケープシーケンス
 
-引用符で囲んだ文字列では、次のエスケープシーケンスを使えます。
+バックスラッシュがエスケープとして働くのは、引用符の内側だけです。引用符の外では通常の文字なので、Windows 形式のパスもそのまま使えます。引用符で囲んだ文字列では、次のエスケープシーケンスを使えます。
 
 | シーケンス | 意味 |
 |------------|------|
@@ -241,6 +266,10 @@ SEARCH <table> 'machine learning'
 | `\\` | バックスラッシュ |
 | `\"` | ダブルクォーテーション |
 | `\'` | シングルクォーテーション |
+| `\xHH` | バイト `0xHH`（16進 2桁） |
+| `\<その他>` | その文字そのもの（バックスラッシュは除かれます） |
+
+`\x` の後ろに有効な 16進 2桁が続かない場合は、文字 `x` になります。コマンドの末尾がバックスラッシュだと `ERROR 3000 Unterminated escape sequence at end of input` を返します。
 
 例:
 ```mygram
@@ -268,21 +297,38 @@ SEARCH articles required AND 'not'
 ### 構文
 
 ```mygram
-SEARCH <table> <query> FILTER <column> <operator> <value> [FILTER <col> <op> <val> ...]
+SEARCH <table> [<query>] FILTER <column> <operator> <value> [FILTER <col> <op> <val> ...]
+SEARCH <table> [<query>] FILTER <column> IS [NOT] NULL
 ```
 
-`FILTER` は繰り返し指定でき、すべてに一致したドキュメントだけが残ります（AND 条件）。
+`FILTER` は繰り返し指定でき、すべてに一致したドキュメントだけが残ります（AND 条件）。1つのクエリに指定できる条件は 64個までです。
 
 ### サポートされる演算子
 
 | 演算子 | 別名 | 意味 |
 |--------|------|------|
-| `=` | `EQ` | 等しい |
+| `=` | `==`、`EQ` | 等しい |
 | `!=` / `<>` | `NE` | 等しくない |
 | `>` | `GT` | より大きい |
-| `>=` | `GTE` | 以上 |
+| `>=` | `≥`、`GTE` | 以上 |
 | `<` | `LT` | より小さい |
-| `<=` | `LTE` | 以下 |
+| `<=` | `≤`、`LTE` | 以下 |
+| `IS NULL` | — | その行にカラムの保存値がない |
+| `IS NOT NULL` | — | その行にカラムの保存値がある |
+
+単語の別名は大文字小文字を区別しません。`==`、`≥`、`≤` は別々のトークンとして書きます（`FILTER price ≥ 100`）。`price≥100` のようにつなげた書き方は認識されません。`status=1`、`views>=1000`、`status!=0` のようにつなげた書き方は使えます。
+
+`IS`、`NOT`、`NULL` は引用符で囲まない別々のトークンで、大文字小文字を区別せず、値は取りません。不正な形では次のエラーになります。
+
+| クエリ | レスポンス |
+|--------|-----------|
+| 行末の `FILTER c IS` | `ERROR 3006 FILTER requires column, operator, and value` |
+| `FILTER c IS FOO`、行末の `IS NOT`、`IS "NULL"` | `ERROR 3006 Invalid filter operator: IS` |
+| `FILTER c ISNULL` | `ERROR 3006 Invalid filter operator: ISNULL` |
+
+`c = NULL` は存在判定ではなく、カラムを文字列 `NULL` と比較します。
+
+MySQL 側が NULL の行と、インデックス登録時にカラムの設定型へ変換できなかった値の行は `IS NULL` になります。変換できなかった値は保存されないためです。`required_filters` や MySQL は、変換できない値を NULL ではないものとして扱います。そのため `required_filters` の `IS NOT NULL` で登録された行が、`FILTER col IS NULL` に一致することがあります。型ごとの規則は[フィルタ仕様](https://github.com/libraz/mygram-db/blob/main/spec/filter-semantics.md)を参照してください。
 
 ### 例
 
@@ -304,6 +350,12 @@ SEARCH articles tech FILTER priority != 0
 SEARCH articles tech FILTER status <> archived
 ```
 
+**存在チェック:**
+```mygram
+SEARCH articles tech FILTER deleted_at IS NULL
+SEARCH articles FILTER published_at IS NOT NULL LIMIT 20
+```
+
 **Boolean 演算クエリと組み合わせ:**
 ```mygram
 SEARCH threads (golang OR python) AND tutorial FILTER status = published
@@ -318,7 +370,7 @@ SEARCH threads (golang OR python) AND tutorial FILTER status = published
 - **日付/時刻**: クエリ時の `date`、`datetime`、`timestamp` の値は Unix エポック秒の整数です。たとえば `created_at >= 1704067200` は、2024-01-01 00:00:00 UTC 以降の値を選びます。`time` は符号付きの秒数で、`-90000` は -25時間を表します。
 
 ::: warning FILTER には設定が必要
-`FILTER` で使えるのは、`config.yaml` の `filters` または `required_filters` に登録したカラムだけです。それ以外のカラムは拒否されます。
+`FILTER` は、`config.yaml` の `filters` または `required_filters` に登録したカラムに対して働きます。登録していないカラムはエラーにならず、どの行にも保存値がないものとして扱われます。そのため `=`、大小比較、`IS NOT NULL` は何にも一致せず、`!=` と `IS NULL` はすべての行に一致します。カラム名を打ち間違えると、エラーではなく空の結果や絞り込まれない結果になります。
 :::
 
 `required_filters` は行をインデックス対象に含めるかを決める設定で、構文も別です。ISO 8601 や時刻文字列の値は、クエリの `FILTER` には使いません。同じカラムを両方に登録することもできます。`required_filters` は行のインデックス登録を決め、`FILTER` はリクエストごとに登録済みの行を絞り込みます。
@@ -326,7 +378,7 @@ SEARCH threads (golang OR python) AND tutorial FILTER status = published
 ### フィルタのパフォーマンス
 
 - **ビットマップインデックス**: 低カーディナリティカラム（例: status, category）で非常に高速
-- **フィルタリング順序**: フィルタはテキスト検索の積集合の後に適用されます
+- **フィルタリング順序**: まず `=`、`!=`、`IS NULL`、`IS NOT NULL` をフィルタインデックスのビットマップで評価します。その後、大小比較（`>`、`>=`、`<`、`<=`）を残った候補に適用します。残りが 4096件未満ならドキュメントごとに、それ以上ならビットマップで評価します。ビットマップを確保できない場合はすべての条件をドキュメントごとに評価し、返る行は変わりません。
 
 ---
 
@@ -356,6 +408,8 @@ MygramDB では `ORDER BY` 構文は使えません。検索結果の並び替�
 SEARCH threads golang
 -- 以下と同等: SEARCH threads golang SORT id DESC
 ```
+
+デフォルトの順序と `SORT <主キー>`（および `SORT ASC` / `SORT DESC`）では、主キーがドキュメント ID の順序から外れている一致分だけをソートし、残りと併合します。返るページは完全ソートと同じです。リクエストの途中で主キーが読めなくなった場合（同時の削除など）は、完全ソートに切り替わります。
 
 ### 主キーでソート
 
@@ -391,21 +445,23 @@ SEARCH posts ((mysql OR postgresql) AND database) NOT sqlite SORT _score ASC
 
 ### パフォーマンスの考慮事項
 
-**ソートアルゴリズム:**
+**ソートアルゴリズム**（主キー以外のソートカラムの場合）:
 - **小さい LIMIT あり**: `LIMIT + OFFSET` が結果件数の半分未満なら `partial_sort` を使います。計算量は O(N × log(K)) です（K = LIMIT + OFFSET）。
 - **それ以外**: 完全ソートを使います。計算量は O(N × log(N)) です。`LIMIT` を省略した場合は `api.default_limit` を使います。実際に使うアルゴリズムは有効な LIMIT と OFFSET で決まります。
 - **メモリ**: 対象件数によっては一時的なソートキー領域を確保するため、インプレース処理とは限りません。
 
 **大規模な結果セット（例: 100万件中 80万件がヒット）の場合:**
 - `LIMIT + OFFSET` を結果件数より十分小さくすると、partial_sort の対象になります
-- 主キーでのソートも、一致した結果を比較します。本番に近いデータで、ソートするカラムごとの性能を測定してください
+- 本番に近いデータで、ソートするカラムごとの性能を測定してください。主キー順は結果全体をソートしないため、低コストの経路です
+- プロセス内ベンチマーク（Release ビルド、合成データ 200万行、Apple M5 Max、ネットワーク・プロトコル解析・レスポンス整形を除く）では、検索語なしの主キー順ページは、測定した 3種類のフィルタ形状のいずれでもオフセットによらず 0.1〜0.5 ms でした。フィルタも検索語もない `COUNT` は 0.02 ms でした
 - 結果は OFFSET と LIMIT を適用する**前に**ソートされるため、ページネーションは正しく動作します。たとえば 80万件のマッチに `LIMIT 100` を指定すると、partial_sort の対象になります
 
 ### カラム検証
 
 - **主キー**: 常に有効
 - **フィルタカラム**: 設定済みである必要があります
-- **存在しないカラム**: エラーとして拒否されます
+- **存在しないカラム**: クエリが 1行以上に一致する場合は `ERROR 3007 Sort column '<col>' not found...` になります。何にも一致しないクエリは、カラムを検証する前に `OK RESULTS 0` を返すため、結果が空だと打ち間違いに気付けないことがあります
+- **不正な名前**: `[A-Za-z0-9_.$-]` 以外を含むカラム名は `ERROR 3007 Invalid sort column`、引数のない `SORT` は `ERROR 3007 SORT requires a column name or ASC/DESC` を返します
 
 ---
 
@@ -427,7 +483,15 @@ SEARCH articles tech LIMIT 10
 **デフォルト:** 100（config.yaml の `api.default_limit` で設定可能）
 **範囲:** 1-1000。`api.default_limit` 自体は 5〜1000 の範囲でしか設定できませんが、クエリで `LIMIT` を明示する場合は 1 から 1000 まで指定できます。
 
-MySQL 形式の `LIMIT <offset>,<count>` も使えます。ただし、`OFFSET` 句と併用するとエラーになります。
+MySQL 形式の `LIMIT <offset>,<count>` も使えます。ただし、`OFFSET` 句と併用するとエラーになります。`LIMIT` と `OFFSET` はそれぞれ 1回だけ指定できます。
+
+| 条件 | レスポンス |
+|------|-----------|
+| 引数のない `LIMIT` | `ERROR 3008 LIMIT requires a number or offset,count` |
+| `LIMIT 0`、または負の単独値 | `ERROR 3008 LIMIT must be positive` |
+| 数値でない値 | `ERROR 3008 Invalid LIMIT value: <token>` |
+| `LIMIT` を 2回指定 | `ERROR 3008 LIMIT specified more than once` |
+| 1000 を超える値 | `ERROR 3000 LIMIT exceeds maximum of 1000` |
 
 ### OFFSET - 結果のスキップ
 
@@ -441,6 +505,8 @@ SEARCH articles tech LIMIT 10 OFFSET 20
 ```
 
 これは結果 21-30 を返します（最初の 20件をスキップ）。
+
+`OFFSET` の上限は 32ビット符号なし整数の範囲だけです。エラーは `ERROR 3009 OFFSET requires a number`、`ERROR 3009 OFFSET must be non-negative`、`ERROR 3009 Invalid OFFSET value: <token>`、`ERROR 3009 OFFSET specified more than once` です（`LIMIT <offset>,<count>` で指定済みの場合も同じです）。
 
 ### ページネーションの例
 
@@ -461,11 +527,11 @@ SEARCH articles tech LIMIT 10 OFFSET 20
 
 ### クエリ長の上限
 
-MygramDB は、検索語・AND/NOT 条件・FILTER 値を合計したクエリ式が設定された長さを超えると `ERROR` を返します。
+MygramDB は、クエリの合計長が設定された上限を超えると `ERROR` を返します。合計長は、検索語、`AND` の語、`NOT` の語、フィルタのカラム名と値、ソートカラム、ハイライトタグの長さの和です。検索語を省略した場合は 0 として数え、`IS NULL` と `IS NOT NULL` はカラム名の長さだけを加えます。
 
 - **デフォルト:** 128文字
 - **設定:** `api.max_query_length`（`0` で無効化）
-- **エラー例:** `ERROR 3005 Query expression length (...) exceeds ...`
+- **エラー:** `ERROR 3005 Query expression length (<n>) exceeds maximum allowed length of <max> characters. Increase api.max_query_length to permit longer queries.`
 
 式を短く保つか、長い条件が必要な場合は `config.yaml` で上限を引き上げてください。
 
@@ -487,7 +553,7 @@ SEARCH threads (golang OR python) AND tutorial
 
 ### ページネーションの性能
 
-- **OFFSET コスト**: O(N) ただし N = OFFSET（結果は生成されますが返されません）
+- **OFFSET コスト**: 主キー以外のカラムでソートする場合、スキップする行もソート対象になるため、コストは `LIMIT + OFFSET` とともに増えます。主キー順（デフォルト）では、順序づけ済みの一致分からページを取り出すため、大きなオフセットでもコストはほとんど増えません
 - **推奨**: 一貫した順序でページを送るには、`SORT` と `LIMIT` を組み合わせる
 - **深いページネーション**: 大きな OFFSET 値（例: 10000+）は遅くなる可能性があります
 
@@ -527,7 +593,7 @@ SEARCH articles golang AND tutorial SORT _score LIMIT 20
 
 ### 前提条件
 
-`SORT _score` には `bm25.enable: true` が必要です。`memory.verify_text` は N-gram の事後フィルタを制御する設定で、スコア計算に使う正規化済みテキストはこれとは別に保持されます。
+`SORT _score` には検索語が必要で、検索語がないと `ERROR 3007 SORT _score requires search text` を返します。この検査は下の BM25 の検査より先に行われます。あわせて `bm25.enable: true` が必要です。`memory.verify_text` は N-gram の事後フィルタを制御する設定で、スコア計算に使う正規化済みテキストはこれとは別に保持されます。
 
 | 設定 | 役割 | 未設定時のエラー |
 |------|------|------------------|
@@ -564,6 +630,8 @@ SEARCH articles "データベース" SORT _score DESC FILTER category = tech LIM
 ```mygram
 SEARCH <table> <query> HIGHLIGHT [TAG <open> <close>] [SNIPPET_LEN <n>] [MAX_FRAGMENTS <n>]
 ```
+
+`HIGHLIGHT` には検索語が必要です。検索語がないと `ERROR 3000 HIGHLIGHT requires search text` を返します。
 
 ### オプション
 
@@ -612,6 +680,8 @@ SEARCH articles "技術" HIGHLIGHT TAG <b> </b> SORT _score DESC FILTER status =
 SEARCH <table> <query> FUZZY [distance]
 ```
 
+`FUZZY` には検索語が必要です。検索語がないと `ERROR 3000 FUZZY requires search text` を返します。
+
 ### パラメータ
 
 - **distance** (オプション): `1`（デフォルト）または `2`
@@ -631,7 +701,7 @@ SEARCH articles "データベス" FUZZY 2 LIMIT 10
 
 `FUZZY` は、同じクエリから `FUZZY` を外した検索結果をすべて含みます。N-gram サイズ未満の短い語や CJK/ASCII 混在語も含まれ、編集距離に一致する追加結果が加わることがあります。
 
-`FUZZY` に指定できる距離は `1` または `2` だけです。それ以外の値はクエリエラーになります。
+`FUZZY` に指定できる距離は `1` または `2` だけです。それ以外の値は `ERROR 3000 FUZZY distance must be 1 or 2, got: <token>` を返します。
 
 ---
 
@@ -648,16 +718,27 @@ SEARCH articles "データベス" FUZZY 2 LIMIT 10
 | `SEARCH threads golang AND` | `ERROR 3000 AND requires a term` |
 | `SEARCH threads golang NOT` | `ERROR 3000 NOT requires a term` |
 | `SEARCH threads "golang tutorial` | `ERROR 3000 Unclosed quote: "` |
+| `SEARCH` | `ERROR 3000 SEARCH requires a table name` |
+| `SEARCH threads ""` | `ERROR 3000 SEARCH requires non-empty search text` |
+| `SEARCH threads golang ORDER BY id` | `ERROR 3000 ORDER BY is not supported. Use SORT instead. Example: SEARCH table text SORT column DESC` |
 
 空の括弧や、グループ内で片側の項がない演算子は Boolean 式の解析で失敗し、`Expected term or opening parenthesis '('` などのメッセージが返ります。
 
-### 無効なフィルタ
+### テーブルの可用性
 
-**存在しないテーブル:**
+`SEARCH`、`COUNT`、`GET`、`FACET` は、サーバーとテーブルの状態を次の順に確認し、最初に該当したエラーを返します。
+
+1. ダンプのロード中は `ERROR 6028 Server is loading, please try again later`。
+2. 未知のテーブルは `ERROR 4007 Table not found: <name>`。複数データベース構成でデータベース修飾のない名前を使った場合は `ERROR 4007 Bare table names are not supported; use <database>.<table>: <name>` です。この確認は 2つの 6029 より先に行われるため、そのテーブルが同期中でも 4007 になります。
+3. `SYNC` がテーブルの読み取りを止めている間は `ERROR 6029 Table '<database>.<table>' is synchronizing, please try again later`。
+4. 設定済みで、まだ初期データがないテーブルは `ERROR 6029 Table '<database>.<table>' has no initial data yet, please try again later`。
+
 ```mygram
 SEARCH nonexistent tech
 ERROR 4007 Table not found: nonexistent
 ```
+
+### 無効なフィルタ
 
 **無効なフィルタカラム:**
 ```mygram
@@ -667,19 +748,21 @@ ERROR 3006 Invalid filter column
 
 ### 無効なソート
 
-**存在しないカラム:**
+**存在しないカラム**（クエリが 1行以上に一致する場合。結果が空なら `OK RESULTS 0` を返します）:
 ```mygram
 SEARCH articles tech SORT nonexistent DESC
 ERROR 3007 Sort column 'nonexistent' not found. Column does not exist as filter column or primary key. Check column name spelling.
 ```
 
+エラーコードの一覧は[エラーコード仕様](https://github.com/libraz/mygram-db/blob/main/spec/error-codes.md)を参照してください。
+
 ---
 
 ## パフォーマンスのヒント
 
-各 `SEARCH` は決まったパイプラインで実行されます。クエリは AST に解析され、N-gram 参照で候補ドキュメントが得られ、AND・NOT・FILTER が順に候補集合を絞り込み、最後に SORT と LIMIT/OFFSET が結果ページを確定します。以下の各ヒントはこのパイプラインのどこか一段階に対応しており、DEBUG コマンドも同じ名前の段階ごとに所要時間を報告します。
+各 `SEARCH` は決まったパイプラインで実行されます。クエリは AST に解析され、N-gram 参照で候補ドキュメントが得られ（検索語のないクエリは、代わりにインデックス済みのすべての行から始まります）、AND・NOT・FILTER が順に候補集合を絞り込み、最後に SORT と LIMIT/OFFSET が結果ページを確定します。以下の各ヒントはこのパイプラインのどこか一段階に対応しており、DEBUG コマンドも同じ名前の段階ごとに所要時間を報告します。
 
-<DocDiagram name="query-pipeline" alt="クエリはASTに解析され、N-gram参照で候補が得られ、AND積集合・NOT除外・FILTER適用の順に候補集合が絞り込まれます。SORTではLIMITとOFFSETの合計が結果件数の半分未満の場合だけ部分ソートを使い、最後にOFFSETとLIMITが適用されます。" />
+<DocDiagram name="query-pipeline" alt="クエリはASTに解析され、N-gram参照で候補（検索語がなければインデックス済みの全行）が得られ、AND積集合・NOT除外・FILTER適用の順に候補集合が絞り込まれます。SORTではLIMITとOFFSETの合計が結果件数の半分未満の場合だけ部分ソートを使い、最後にOFFSETとLIMITが適用されます。" />
 
 ### 1. 制約の強い検索語を先に配置 {#_1-制約の強い用語を先に配置}
 
@@ -727,7 +810,7 @@ SEARCH articles tech AND ai AND published
 
 ### 5. ソートするページの範囲を小さくする
 
-マッチ件数の半分より `LIMIT + OFFSET` が小さい場合、サーバーは部分ソートを使います。`LIMIT` を省略すると `api.default_limit` が有効値になります。ページサイズが小さくても、OFFSET が大きいと完全ソートになることがあります。
+主キー以外のカラムでソートする場合、マッチ件数の半分より `LIMIT + OFFSET` が小さければ、サーバーは部分ソートを使います。`LIMIT` を省略すると `api.default_limit` が有効値になります。ページサイズが小さくても、OFFSET が大きいと完全ソートになることがあります。
 
 ```mygram
 -- マッチ件数の半分より小さいページは部分ソートを使える
@@ -753,24 +836,27 @@ SEARCH articles tech LIMIT 10 OFFSET 10000
 
 Boolean 検索のキャッシュキーは、解析後のトークン、引用符、括弧の構造を保持します。全角空白、括弧、引用の違いによって別の式になるクエリは別のキャッシュエントリを使い、同じように解析される Unicode 空白は共有されることがあります。
 
+検索語のないクエリはキャッシュを読み書きしないため、同じクエリを繰り返しても速くはなりません。DEBUG では `cache: disabled` と表示されます。
+
 ---
 
 ## COUNT コマンド
 
-Boolean 演算クエリの構文はすべて `COUNT` でも使えます。
+Boolean 演算クエリの構文はすべて `COUNT` でも使えます。検索語は省略でき、`COUNT <table> FILTER ...` はフィルタを通過したインデックス済みのすべての行を数えます。
 
 ```mygram
-COUNT <table> <query_expression> [FILTER ...]
+COUNT <table> [<query_expression>] [FILTER ...]
 ```
 
 例:
 ```mygram
+COUNT articles FILTER status = 1
 COUNT threads (golang OR python) AND tutorial
 COUNT articles tech FILTER status = 1 FILTER category = ai
 COUNT posts database AND (mysql OR postgresql) NOT sqlite
 ```
 
-**注意:** COUNT は SORT、LIMIT、OFFSET をサポートしません（カウントには不要）。
+**注意:** COUNT が受け付ける句は `AND`、`NOT`、`FILTER` だけです。`SORT` は `ERROR 3000 COUNT does not support SORT clause. Use SEARCH if you need sorted results.`、それ以外の句は `ERROR 3000 COUNT only supports AND, NOT and FILTER clauses` を返します。
 
 ---
 
@@ -843,11 +929,13 @@ SYNC STATUS
 ```mygram
 OK SYNC_STATUS
 table=articles status=IN_PROGRESS progress=10000/25000 rows (40.0%) rate=5000 rows/s
+END
 ```
 
 ```mygram
 OK SYNC_STATUS
 table=articles status=COMPLETED rows=25000 time=5.2s gtid=uuid:123 replication=STARTED
+END
 ```
 
 同期を一度も実行していない場合は、次のように返ります。
@@ -855,6 +943,7 @@ table=articles status=COMPLETED rows=25000 time=5.2s gtid=uuid:123 replication=S
 ```mygram
 OK SYNC_STATUS
 status=IDLE message="No sync operation performed"
+END
 ```
 
 各フィールドの詳しい説明は [SYNC コマンドガイド](/ja/docs/sync-command) を参照してください。

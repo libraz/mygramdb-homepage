@@ -29,14 +29,14 @@ CLI クライアントを使うこともできます。
 ./build/bin/mygram-cli -h localhost -p 11016
 ```
 
-`api.admin_token` が設定されている場合は、管理コマンドを送る前に TCP 接続ごとに一度認証します。空の場合は `AUTH` は不要ですが、ループバック以外から到達できる本番デプロイではトークンを設定してください。
+`api.admin_token` が設定されている場合は、管理コマンドを送る前に TCP 接続ごとに一度認証します。空の場合はどのコマンドも制限されず、`AUTH` なしで実行できます。ループバック以外から到達できる本番デプロイではトークンを設定してください。
 
 ```mygram
 AUTH <token>
 OK AUTHENTICATED
 ```
 
-認証状態はその接続だけに保持されます。無効なトークンは `ERROR 7 Authentication failed` を返し、それまでの認証状態も解除します。トークンはログに残りません。
+認証状態はその接続だけに保持されます。誤ったトークンは `ERROR 7 Authentication failed` を返し、それまでの認証状態も解除します。トークンが未設定のときの `AUTH <token>` も `ERROR 7 Authentication failed` を返します。トークンなし、空のトークン、2つ以上の引数の `AUTH` は `ERROR 3000 AUTH requires exactly one non-empty token` を返します。`AUTH` に失敗しても接続は閉じられません。トークンはログに残りません。
 
 ## コマンドフォーマット
 
@@ -44,11 +44,11 @@ OK AUTHENTICATED
 TCP プロトコルは `mygram-cli` や管理コマンドに向いています。Web アプリケーションやブラウザ連携では、JSON を返し CORS にも対応できる HTTP API の方が実装しやすいことが多いです。
 :::
 
-コマンドはテキストベースで、1行に 1 コマンドです。レスポンスは改行で終了します。
+コマンドはテキストベースで、1行に 1 コマンドです。各フレームは `\r\n` で終わります。レスポンスも `\r\n` で終わり、複数行レスポンスの各行も `\r\n` で区切られます。フレーム形式とサイズ上限の詳細は [TCP コマンド仕様](https://github.com/libraz/mygram-db/blob/main/spec/tcp-commands.md)を参照してください。
 
 接続のドレインタスクを登録するときにスレッドプールのキューが満杯だと、サーバーはその接続で通常のレスポンスを返さなくなり、すでにキューに入っているレスポンスだけを送ります。その後、最後に `ERROR 6030 SERVER_BUSY Server is too busy, please try again later` を送って接続を閉じます。保留フレーム数や共有バッファの上限に達した場合も、切断前にベストエフォートで `ERROR 6030` を返すことがあります。
 
-`SEARCH`、`COUNT`、`GET`、`FACET` は認証不要です。管理トークンを設定している場合、設定コマンド、`SET` / `SHOW VARIABLES`、`DUMP`、`REPLICATION`、`SYNC`、`OPTIMIZE`、`DEBUG`、`CACHE` には `AUTH` が必要です。認証前の管理コマンドは `ERROR 7 Administrative command requires AUTH` を返します。
+`SEARCH`、`COUNT`、`GET`、`FACET`、`INFO` は認証不要です。管理トークンを設定している場合、設定コマンド、`SET` / `SHOW VARIABLES`、`DUMP`、`REPLICATION`、`SYNC`、`OPTIMIZE`、`DEBUG`、`CACHE` には `AUTH` が必要です。認証前の管理コマンドは `ERROR 7 Administrative command requires AUTH` を返します。
 
 テーブルは `database.table` の形式で指定できます。たとえば `app_db` データベースの `articles` テーブルは `app_db.articles` です。設定にデータベースが 1つしかない場合は、修飾なしのテーブル名も使えます。`SEARCH articles hello` は、その唯一のデータベースのテーブルとして解決されます。設定が 2つ以上のデータベースにまたがる場合は修飾が必須で、修飾なしの名前は曖昧なため拒否されます。
 
@@ -61,8 +61,10 @@ TCP プロトコルは `mygram-cli` や管理コマンドに向いています�
 ### 構文
 
 ```mygram
-SEARCH <db.table> <text> [OPTIONS]
+SEARCH <db.table> [<text>] [OPTIONS]
 ```
+
+検索テキストは省略できます。詳しくは[検索テキストなしのクエリ](#検索テキストなしのクエリ)を参照してください。
 
 ### 基本例
 
@@ -86,6 +88,47 @@ OK RESULTS <total_count> <id1> <id2> <id3> ...
 `total_count` はページネーション前のマッチ総数で、その後ろに現在のページの主キーが続きます。`GET` が返すのは主キーと設定済みのフィルタ値で、元のドキュメント本文やスニペットは含みません。スニペットが必要な場合は、`SEARCH` に `HIGHLIGHT` を指定するか、HTTP 検索 API で `highlight` を指定してください。
 :::
 
+### HIGHLIGHT のレスポンス
+
+`HIGHLIGHT` を指定すると、ヘッダーには総数だけが入り、現在のページの各行が「主キー、タブ、スニペット」の形で続きます。
+
+```mygram
+OK RESULTS <total_count>
+<pk1>	<snippet1>
+<pk2>	<snippet2>
+...
+
+```
+
+レスポンスは `FACET` と同じく、空行で終わります。
+
+### 検索テキストなしのクエリ
+
+`SEARCH <table>` と `COUNT <table>` は、検索テキストを省略できます。テキストが省略されたと見なされるのは、テーブル名で行が終わる場合と、テーブル名の直後に句のキーワード（`FILTER`、`SORT`、`LIMIT` など）が続く場合です。
+
+- インデックスに載っているすべての行が対象になり、`FILTER` で絞り込まれます。`NOT` の語に一致する行は除かれます。
+- `SEARCH articles AND x` は `x` を検索します。先頭の `NOT` は Boolean 式の開始と解釈されるため、`SEARCH articles NOT x` の検索テキストは `NOT x` です。
+- `SEARCH articles ""` は省略ではなく、`ERROR 3000 SEARCH requires non-empty search text` を返します。`*` はワイルドカードではなく、文字どおりの検索語です。
+- クエリキャッシュは参照も更新もされず、`DEBUG` 出力は `cache: disabled` になります。
+- `HIGHLIGHT`、`FUZZY`、`SORT _score` には検索テキストが必要です。次の順で拒否されます。`ERROR 3000 HIGHLIGHT requires search text`、`ERROR 3000 FUZZY requires search text`、`ERROR 3007 SORT _score requires search text`。
+
+詳しい規則は[クエリ構文ガイド](/ja/docs/query-syntax)を参照してください。
+
+### FILTER の存在条件
+
+`FILTER <column> IS NULL` と `FILTER <column> IS NOT NULL` は値を取りません。`IS NULL` は、そのカラムに保存された値がない行に一致します。取り込み時に変換できなかった値の行も含みます。`c=NULL` は、文字列 `NULL` との等価比較のままです。詳しくは[クエリ構文ガイド](/ja/docs/query-syntax)を参照してください。
+
+### 読み取り時の可用性チェック
+
+`SEARCH`、`COUNT`、`GET`、`FACET` は次の順にテーブルを確認し、最初に該当したエラーを返します。
+
+1. `DUMP LOAD` の実行中は `ERROR 6028 Server is loading, please try again later`。
+2. テーブルが存在しない場合、またはデータベースが複数ある構成で修飾なしの名前を使った場合は `ERROR 4007`。
+3. `SYNC` がそのテーブルの読み取りを止めている間は `ERROR 6029 Table '<database>.<table>' is synchronizing, please try again later`。
+4. 設定済みで、まだ初回ロードが完了していないテーブルは `ERROR 6029 Table '<database>.<table>' has no initial data yet, please try again later`。
+
+レプリケーションが有効な場合、`SYNC` は共有の binlog リーダーを使うため、実行中の `SYNC` は設定済みのすべてのテーブルの読み取りを止めます。無効な場合は、再構築中のテーブルだけが対象です。進捗と失敗理由は `SYNC STATUS` で確認してください。
+
 **詳細なクエリ構文、Boolean 演算子、フィルタ、ソート、高度な機能については、[クエリ構文ガイド](/ja/docs/query-syntax)を参照してください。**
 
 ---
@@ -97,8 +140,10 @@ OK RESULTS <total_count> <id1> <id2> <id3> ...
 ### 構文
 
 ```mygram
-COUNT <db.table> <text> [OPTIONS]
+COUNT <db.table> [<text>] [OPTIONS]
 ```
+
+`COUNT` が受け付ける句は `AND`、`NOT`、`FILTER` だけです。検索テキストなしの場合は、[検索テキストなしのクエリ](#検索テキストなしのクエリ)のとおりに行を数えます。
 
 ### 例
 
@@ -162,7 +207,7 @@ INFO
 
 ### レスポンス
 
-Redis 形式のキーと値を、複数のセクションに分けて返します。この例には、`api.admin_token` を設定した場合に `AUTH` 後だけ表示されるレプリケーションセクションも含まれています。認証前は `# Replication` セクション全体が省かれます。
+Redis 形式のキーと値を、複数のセクションに分けて返し、最後は `END` で終わります。この例は一部を省略したもので、`api.admin_token` を設定した場合に `AUTH` 後だけ表示されるレプリケーションセクションも含まれています。認証前は `# Replication` セクション全体が省かれます。MySQL 対応なしのビルドにも、このセクションはありません。
 
 ```mygram
 OK INFO
@@ -177,6 +222,7 @@ readiness: ready
 total_commands_processed: 10000
 total_connections_received: 150
 total_requests: 10000
+text_normalization_failures: 0
 
 # Commandstats
 cmd_search: 8500
@@ -214,10 +260,40 @@ tables: products, users, articles
 connected_clients: 5
 
 # Replication
+replication_status: running
 replication_inserts_applied: 50000
 replication_updates_applied: 10000
 replication_deletes_applied: 5000
+...
+
+# Cache
+cache_enabled: 1
+cache_hits: 12000
+cache_misses: 3000
+cache_hit_rate: 0.8000
+...
+
+END
 ```
+
+コマンドカウンター（`cmd_*`）は、値が 0 でないものだけが出力されます。サーバーが ready でない間は、`# Server` セクションの `readiness: not_ready` の直後に理由の行が付きます。`AUTH` の前でも出力され、ready のときは出力されません。
+
+```mygram
+data_initialized: false
+readiness: not_ready
+readiness_reason: Initial data has not been loaded
+```
+
+文言は HTTP の `GET /health/ready` が返す `reason` と同じです。自動の初回ロード中は次のいずれかです。
+
+| `readiness_reason` | 意味 |
+|--------------------|------|
+| `Initial load is in progress` | 自動ロードの試行を実行中 |
+| `Initial load failed and will be retried` | 直近の試行が再試行可能なエラーで失敗 |
+| `Initial load failed and needs operator action` | ローダーがテーブルを諦めた。原因を直して `SYNC <table>` を実行する |
+| `Initial data has not been loaded` | データがなく、自動ロードも動いていない |
+
+そのほかの理由は、HTTP プローブと同じ優先順位で決まります。
 
 ### メモリヘルスステータス
 
@@ -411,6 +487,8 @@ CONFIG VERIFY invalid.yaml
 ERROR 1002 Configuration validation failed:   <validation message>
 ```
 
+MySQL 対応ビルドでは、`CONFIG VERIFY` は MySQL に接続せずに、必須フィルタに設定された値を宣言済みのカラム型へ変換して検証します。変換できない値は `ERROR 1004 Configuration validation failed:    Table '<database>.<table>': <filter error>` で拒否されます。
+
 ---
 
 ## DUMP コマンド
@@ -444,7 +522,7 @@ DUMP SAVE mygramdb.dmp
 
 `mygram-cli` は、最後の空でないトークンをファイルパスとして扱い、サーバーと同じエスケープ規則で解釈します。空白を含むパスは引用符で囲んでください。`-` で始まるトークンはそのままサーバーへ送られ、未知の `DUMP SAVE` フラグとして拒否されます。`--with-stats` も文法に含まれず、同じく未知のフラグとして拒否されます。
 
-設定済みの全テーブルが初回ロードを完了するまで、`DUMP SAVE` は `ERROR 6029` を返します。MySQL 対応ビルドで binlog リーダーを使う場合は、GTID 位置が確定するまで同じエラーを返します。先に `SYNC` を実行して GTID 位置を確立してください。
+`DUMP SAVE` は、設定済みの全テーブルが初回ロードを完了している必要があります。完了するまでは `ERROR 6029 Cannot save dump before every table has completed its initial load. Please wait for SYNC to complete.` を返します。GTID 位置も必要で、ない場合は `ERROR 6029 Cannot save dump without GTID position. Please run SYNC command first to establish initial position.` を返します。自動の初回ロードの試行を含め、`SYNC` の実行中は `ERROR 4011` を返します。
 
 ### DUMP LOAD
 
@@ -734,22 +812,37 @@ OK SYNC STARTED table=<table_name>
 
 ### レスポンス（エラー）
 
-```mygram
-ERROR 4011 SYNC already in progress for '<name>'
-ERROR 4012 Memory critically low. Cannot start SYNC.
-ERROR 4010 Table '<name>' not found
-```
+チェックは次の順に行われます。
+
+| 条件 | レスポンス |
+|------|-----------|
+| テーブルカタログが未初期化 | `ERROR 4008 Table catalog not initialized` |
+| テーブルが存在しない、またはデータベースが複数ある構成で修飾なしの名前を使った | `ERROR 4007 Table not found: <name>` または `ERROR 4007 Bare table names are not supported; use <database>.<table>: <name>` |
+| `OPTIMIZE`、`DUMP SAVE`、`DUMP LOAD` の実行中 | `ERROR 6030 Cannot start SYNC while <operation> is in progress` |
+| シャットダウン要求後 | `ERROR 6027 Cannot start SYNC for '<database>.<table>': server is shutting down` |
+| SYNC マネージャーにテーブルがない | `ERROR 4010 Table '<database>.<table>' not found` |
+| 別の長時間処理が実行中、または同じテーブルを `SYNC` がすでに確保している | `ERROR 4011 <detail>`（例: `SYNC already in progress for '<database>.<table>'`） |
+| メモリが危機的に低い | `ERROR 4012 Memory critically low. Cannot start SYNC.` |
+| ワーカースレッドを作成できない | `ERROR 4013 Failed to create sync thread: <detail>` |
+
+`6030` と `4011` は、どちらも `Cannot start SYNC while <operation> is in progress` という同じ文面になることがあります。メッセージではなく数値コードで判定してください。
 
 ### 動作
 
 - バックグラウンドで非同期に実行されます
 - 開始後すぐにレスポンスを返します
-- MySQL の SELECT でスナップショットを構築します
-- MySQL では保守的な GTID 下限をスナップショット取得（`START TRANSACTION WITH CONSISTENT SNAPSHOT`）の前に記録し、MariaDB ではスナップショット自体の正確な binlog 位置を GTID に変換して記録します
+- MySQL の SELECT でスナップショットを構築します。テーブルごとに、それぞれ独立した一貫性のあるスナップショットを取ります
+- MySQL では保守的な GTID 下限をスナップショット取得の前に記録し、MariaDB ではスナップショット自体の正確な binlog 位置を GTID に変換して記録します
 - MySQL では、GTID の記録からスナップショットトランザクションの開始までにコミットされた変更が、レプリケーションで再適用されることがあります。これは意図した at-least-once 処理で、冪等に適用されます
 - 完了時は、レプリケーションをドレインしたうえで、通常は SYNC 前にドレインした GTID から再開します。そのため他テーブルのコミットは飛ばされません。`2017` からの復旧時だけは、スナップショットマーカー（MySQL の下限 GTID、または MariaDB の正確なスナップショット位置を変換した GTID）から再開します
 
-同期中は、対象テーブルへの `SEARCH`、`COUNT`、`GET`、`FACET` が `Table '<name>' is synchronizing, please try again later` で拒否されます。進捗と失敗理由は `SYNC STATUS` で確認してください。
+`SYNC` がテーブルの読み取りを止めている間、そのテーブルへの `SEARCH`、`COUNT`、`GET`、`FACET` は `ERROR 6029 Table '<database>.<table>' is synchronizing, please try again later` で拒否されます。レプリケーションが有効な場合は、設定済みのすべてのテーブルが対象です。詳しくは[読み取り時の可用性チェック](#読み取り時の可用性チェック)を参照してください。進捗と失敗理由は `SYNC STATUS` で確認できます。
+
+ロードが失敗したときは、ソース側で分類されたエラーコード（`2000`、`2001`、`2002` など）がそのまま返り、メッセージにはロードの段階が含まれます。`SYNC STATUS` の `error` にも同じ内容が出ます。`5009` はローダー内部の失敗にだけ使われます。
+
+### 自動初回ロード
+
+`replication.auto_initial_snapshot` を有効にすると、サーバーは起動時に、未初期化のテーブルごとに `SYNC` を 1つずつ実行します。各試行は実行中の `SYNC` として扱われます。試行中は、オペレーターの `SYNC`、`DUMP SAVE`、`DUMP LOAD`、`OPTIMIZE`、`REPLICATION START` が `ERROR 4011` を返します。手動の `SYNC` は、試行の合間かローダーの終了後であれば成功します。
 
 ### SYNC のキャンセル
 
@@ -759,13 +852,19 @@ SYNC STOP [<table_name>]
 
 指定したテーブルの同期を停止します。テーブル名を省略すると、実行中のすべての同期にキャンセルを要求します。キャンセルは非同期なので、`SYNC STATUS` が `CANCELLED` などの終端状態になるまで確認してください。
 
+自動ロードの試行をキャンセルすると、ローダーはそのテーブルを諦めます。そのテーブルは、あとから手動の `SYNC` で初期化できます。試行の合間など、`SYNC` が動いていないときの `SYNC STOP` は `ERROR 8 No active SYNC operations to stop` を返します。テーブル名を指定した場合は `ERROR 8 No active SYNC operation for table: <name>` です。
+
 ### 競合
 
 | コマンド | SYNC 中の扱い | 理由 |
 |---------|--------------|------|
-| `DUMP LOAD` | 拒否 | データ破損を防ぐ |
-| `REPLICATION START` | 拒否 | SYNC がレプリケーションを自動で開始する |
-| `SYNC` | 別の長時間メンテナンス処理の実行中は拒否 | |
+| `DUMP SAVE` | `ERROR 4011` | |
+| `DUMP LOAD` | `ERROR 4011` | データ破損を防ぐ |
+| `OPTIMIZE` | `ERROR 4011` | |
+| `REPLICATION START` | `ERROR 4011` | SYNC がレプリケーションを自動で開始する |
+| `SYNC` | 同じテーブル、または別の長時間メンテナンス処理の実行中は `ERROR 4011`。`OPTIMIZE`、`DUMP SAVE`、`DUMP LOAD` の実行中は `ERROR 6030` | |
+
+上の 4行の `4011` のメッセージは `Cannot <operation> while SYNC is in progress for tables: <names>` です。
 
 ### 例
 
@@ -1046,11 +1145,11 @@ cache: hit | miss | disabled
 | `after_not` | NOT 検索語で除外した後の件数 |
 | `after_filters` | FILTER 条件を適用した後の件数 |
 | `final` | 一致したドキュメントの総数（LIMIT/OFFSET の適用前） |
-| `optimization` | 使われた戦略（例: `merge_join`、`early_exit`）。使われた場合だけ出力 |
+| `optimization` | 戦略のラベル（例: `size-based term ordering`、`early-exit (empty posting list)`、`synonym-expanded search`、`fuzzy-search (distance=1)`、`reuse-fetch (small result set)`）。使われた場合だけ出力 |
 | `sort` | 適用したソート（カラムと方向）。ソートした場合だけ出力 |
 | `limit` | 返す結果の最大数。明示的に指定していない場合は `(default)` と表示 |
 | `offset` | ページネーションのオフセット。0 より大きいときだけ出力 |
-| `cache` | `hit`、`miss`、`disabled` のいずれか |
+| `cache` | `hit`、`miss`、`disabled` のいずれか。検索テキストなしのクエリは常に `disabled` |
 | `cache_age_ms`、`cache_saved_ms` | ヒット時のみ。キャッシュエントリの経過時間と、省けた実行時間 |
 | `cache_reason`、`cache_cost_ms` | ミス時のみ。`not_found` または `invalidated` と、今回の実行コスト |
 | `cache_key` | 正規化されたクエリキー（存在する場合） |
@@ -1162,8 +1261,12 @@ ERROR <numeric-code> <message>
 ```mygram
 ERROR 7 Administrative command requires AUTH
 ERROR 4007 Table not found: products
-ERROR 3006 Invalid filter
+ERROR 3000 SEARCH requires a table name
+ERROR 3006 Invalid filter operator: <token>
+ERROR 6029 Table 'app_db.articles' has no initial data yet, please try again later
 ```
+
+エラーコードの一覧は[エラーコード仕様](https://github.com/libraz/mygram-db/blob/main/spec/error-codes.md)を参照してください。
 
 古いサーバーとも通信するクライアントは、従来の `ERROR <message>` 形式も受け付けてください。ペイロードの先頭トークンが、0 以外の 10 進の符号なし 16 ビット整数として完全に読める場合だけ、それをコードとして扱います。それ以外は、ペイロード全体を従来形式のメッセージとして扱います。
 
@@ -1182,7 +1285,8 @@ CLI クライアント（`mygram-cli`）は対話型シェルを備えていま�
 - **IPv6**: IPv6 リテラル、または IPv6 に解決されるホスト名で接続できます。
 - **検索結果**: 主キーごとに 1行を表示し、空白を含む引用済み主キーもデコードします。
 - **DUMP SAVE のパス**: サーバーと同じエスケープ規則で最後の空でないトークンをパスとして扱います。空白を含むパスは引用符で囲んでください。`-` で始まるトークンはサーバーに渡し、未知のフラグとして拒否します。
-- **ダンプのエラー**: `DUMP SAVE` が失敗すると、サーバーの数値エラーコードを表示します。`--wait-ready` を指定すると、サーバーがロード中または準備未完了の間はコマンドを再試行します。`INFO` が `readiness: not_ready` を返している間は、成功とは見なしません。
+- **ダンプのエラー**: `DUMP SAVE` が失敗すると、サーバーの数値エラーコードを表示します。
+- **準備完了の待機**: `--wait-ready` を指定すると、単一コマンドは接続の失敗、再試行可能なエラー `6028` と `6029`、`readiness: not_ready` を報告する `INFO` の応答で再試行されます。準備未完了の `INFO` は成功と見なされません。`INFO` が `readiness_reason: Initial load failed and needs operator action` を報告した場合、CLI は再試行せず、すぐに終了ステータス 1 で終了します。オペレーターの操作が必要なテーブルへの `6029` は、再試行の上限まで再試行されます。
 
 ### 対話モード
 
@@ -1219,9 +1323,9 @@ OK AUTHENTICATED
 | `-s SOCKET_PATH` | Unix ドメインソケットのパス。`-h`/`-p` より優先されます |
 | `--timeout MS` | コマンドのタイムアウト（ミリ秒）。デフォルトは `30000`、`DUMP` や `OPTIMIZE` などの長い操作では `300000` |
 | `--connect-timeout MS` | 接続のタイムアウト（ミリ秒）。デフォルトは `30000` |
-| `--retry N` | 接続を拒否された場合に N 回リトライ（デフォルト: `0`） |
+| `--retry N` | 接続を拒否された場合に N 回リトライ（デフォルト: `0`）。`--wait-ready` と併用すると、コマンド応答の再試行回数の上限にもなります |
 | `--retry-interval SEC` | リトライの間隔（秒）。デフォルトは `3`。`--wait-ready` のデフォルトは 100回 × 3 秒 |
-| `--wait-ready` | 決められた回数の範囲で、サーバーの準備が完了するまで再試行（デフォルトは 100回、`--retry N` で上書き）。準備が完了しなければ非ゼロで終了 |
+| `--wait-ready` | 決められた回数の範囲で、接続の失敗、`6028` / `6029` の応答、準備未完了の `INFO` 応答を再試行（デフォルトは 100回、`--retry N` で上書き）。準備が完了しなければ非ゼロで終了。`--wait-ready --retry 0 INFO` は 1回だけの準備確認になります |
 | `--version` | クライアントのバージョンを表示して終了 |
 | `--help` | 使い方を表示して終了 |
 
@@ -1234,11 +1338,11 @@ OK AUTHENTICATED
 Commands are sent to the server verbatim; quote search text yourself where needed.
 
 Available commands:
-  SEARCH <db.table> <text> [(AND|OR|NOT) <term>...] [FILTER <col=val>...]
+  SEARCH <db.table> [<text>] [(AND|OR|NOT) <term>...] [FILTER <col=val>...]
          [SORT [BY] <col>|ASC|DESC] [LIMIT <n>] [OFFSET <n>]
          [HIGHLIGHT [TAG <open> <close>] [SNIPPET_LEN <n>] [MAX_FRAGMENTS <n>]]
          [FUZZY [1|2]]
-  COUNT <db.table> <text> [(AND|OR|NOT) <term>...] [FILTER <col=val>...]
+  COUNT <db.table> [<text>] [(AND|OR|NOT) <term>...] [FILTER <col=val>...]
   GET <db.table> <primary_key>
   INFO              - Show server statistics
   CONFIG            - Show current configuration

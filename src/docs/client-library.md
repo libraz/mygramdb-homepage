@@ -13,6 +13,8 @@ head:
 
 libmygramclient is the C/C++ client SDK bundled with MygramDB. It connects to and queries MygramDB over its TCP protocol, and provides a C++17 API plus a C API for native integrations and language bindings. Installing MygramDB installs the headers, libraries, CMake package, and pkg-config metadata together.
 
+The library version is 2.1.0 and the shared library is `libmygramclient.so.2` (soname 2). Binaries linked against an earlier 2.x build keep working without a rebuild.
+
 ::: info Before you start
 This library is a thin client for the MygramDB TCP protocol. Query grammar and result semantics are identical to the server side, so read the [Query Syntax Guide](/docs/query-syntax) alongside this page.
 :::
@@ -48,8 +50,8 @@ sudo make install
 
 This installs headers under `<prefix>/include/mygramdb`, libraries under `<prefix>/lib` (or the platform library directory), a `MygramDBClient` CMake package, and `mygramclient.pc`. Set your build tool's prefix or `PKG_CONFIG_PATH` when installing to a non-default location.
 
-::: warning Rebuild native clients
-The shared library uses soname 2 (`VERSION 2.0.0`). Rebuild and relink C/C++ programs against the current headers because public search-expression structures changed layout.
+::: info ABI compatibility
+The shared library is `VERSION 2.1.0` with `SOVERSION 2`. Minor versions within soname 2 only add symbols, so a program built against an earlier 2.x library runs against this one without a rebuild. Programs built against soname 1 must be rebuilt and relinked against the current headers, because the public search-expression structures changed layout.
 :::
 
 ## C++ API
@@ -184,6 +186,28 @@ if (!result) {
 }
 ```
 
+`FilterOp::kIsNull` and `FilterOp::kIsNotNull` match documents that store no value, or a value, in the column. Leave `value` empty for both; a non-empty value is rejected.
+
+```cpp
+SearchOptions options;
+options.limit = 50;
+options.filters = {{"deleted_at", FilterOp::kIsNull, ""}};
+```
+
+`QueryMode::kMatchAll` searches without text: `query` must be empty, and no search expression is sent, so `and_terms` act as the search terms and the filters narrow the rows. Combining it with `highlight`, `fuzzy_distance`, or a `_score` sort fails with `kClientInvalidArgument` (7009) before anything is sent.
+
+```cpp
+SearchOptions options;
+options.query_mode = QueryMode::kMatchAll;
+options.limit = 20;
+options.and_terms = {"technology"};
+options.filters = {{"status", FilterOp::kEqual, "active"}};
+
+auto result = client.Search("app_db.articles", "", options);
+```
+
+In literal and boolean mode, an empty or Unicode-whitespace-only query is rejected with the same code. Use `kMatchAll` for requests that have no search text.
+
 ### Count Query
 
 ```cpp
@@ -193,6 +217,16 @@ if (result) {
 } else {
     std::cerr << "Count failed: " << result.error().message() << "\n";
 }
+```
+
+The term-vector overload takes `and_terms`, `not_terms`, and equality filters. For comparison filters, `IS NULL` filters, or match-all counting, pass a `CountOptions`, which has the `query_mode`, `and_terms`, `not_terms`, and `filters` fields of `SearchOptions`. Its default constructor is explicit, so `Count(table, query, {})` still selects the term-vector overload.
+
+```cpp
+CountOptions count_options;
+count_options.query_mode = QueryMode::kMatchAll;
+count_options.filters = {{"deleted_at", FilterOp::kIsNull, ""}};
+
+auto active = client.Count("app_db.articles", "", count_options);
 ```
 
 ### Facet pagination
@@ -371,6 +405,7 @@ if (simplified) {
 
 ```c
 #include <mygramdb/mygramclient_c.h>
+#include <inttypes.h>
 #include <stdio.h>
 
 int main() {
@@ -406,8 +441,8 @@ int main() {
     // Search
     MygramSearchResult_C* result = NULL;
     if (mygramclient_search(client, "app_db.articles", "hello", 100, 0, &result) == 0) {
-        printf("Found %llu results (showing %zu):\n",
-               result->total_count, result->count);
+        printf("Found %" PRIu64 " results (showing %zu):\n",
+               (uint64_t)result->total_count, result->count);
         for (size_t i = 0; i < result->count; i++) {
             printf("  - %s\n", result->primary_keys[i]);
         }
@@ -471,7 +506,7 @@ if (!authenticated) {
 
 ### Advanced Search (C API)
 
-For new code, use `MygramSearchOptions_C` and `mygramclient_search_with_options`. Zero-initialize the structure and set `struct_size`; its typed filters support `=`, `!=`, `>`, `>=`, `<`, and `<=`, and `fuzzy_distance` is `1` or `2`. Set `query_mode` to `MYGRAM_QUERY_BOOLEAN` to send a boolean expression instead of a literal query.
+For new code, use `MygramSearchOptions_C` and `mygramclient_search_with_options`. Zero-initialize the structure and set `struct_size`; its typed filters support `=`, `!=`, `>`, `>=`, `<`, and `<=` (`MYGRAM_FILTER_EQ` through `MYGRAM_FILTER_LTE`), plus `MYGRAM_FILTER_IS_NULL` and `MYGRAM_FILTER_IS_NOT_NULL`, whose `value` must be `NULL` or `""`. `fuzzy_distance` is `1` or `2`. Set `query_mode` to `MYGRAM_QUERY_BOOLEAN` to send a boolean expression instead of a literal query, or to `MYGRAM_QUERY_MATCH_ALL` to search without text: `query` may then be `NULL` or `""`, and the same restrictions as in C++ apply (no highlight, fuzzy, or `_score` sort; violations fail with 7009).
 
 In `MygramSearchOptions_C`, `sort_desc` values of `0` or greater mean descending, and a negative value means ascending. Zero-initializing the typed structure therefore keeps the default descending order. The older `mygramclient_search_advanced()` function uses a different convention: its `sort_desc` argument is `0` for ascending and non-zero for descending.
 
@@ -503,6 +538,25 @@ MygramSearchResultWithHighlights_C* result = NULL;
 if (mygramclient_search_with_options(client, "app_db.articles",
         "technology OR programming", &options, &result) == 0) {
     mygramclient_free_search_result_with_highlights(result);
+}
+```
+
+Use `mygramclient_count_with_options` for a count with the same typed clauses. Zero-initialize `MygramCountOptions_C`, set `struct_size`, and fill `query_mode`, `and_terms`/`and_count`, `not_terms`/`not_count`, and `filters`/`filter_count`. Pass a `NULL` or empty query in match-all mode.
+
+```c
+MygramFilter_C live[] = {
+    {.key = "deleted_at", .op = MYGRAM_FILTER_IS_NULL, .value = NULL},
+};
+MygramCountOptions_C count_options = {0};
+count_options.struct_size = sizeof(count_options);
+count_options.query_mode = MYGRAM_QUERY_MATCH_ALL;
+count_options.filters = live;
+count_options.filter_count = 1;
+
+uint64_t total = 0;
+if (mygramclient_count_with_options(client, "app_db.articles", NULL,
+                                    &count_options, &total) == 0) {
+    printf("%" PRIu64 " live documents\n", total);
 }
 ```
 
@@ -638,11 +692,11 @@ NODE_API_MODULE(mygramdb, Init)
 | `host` | `"127.0.0.1"` | Server hostname |
 | `port` | `11016` | Server port |
 | `timeout_ms` | `5000` | Ordinary operation timeout |
-| `connect_timeout_ms` | — | Connect timeout; `0` uses `timeout_ms` |
-| `recv_buffer_size` | `65536` | Receive buffer size |
-| `max_response_bytes` | — | Maximum response frame; `0` uses the 64 MiB default |
-| `unix_socket_path` | — | Unix socket path; when set, it takes precedence over TCP |
-| `dump_save_timeout_ms`, `dump_load_timeout_ms`, `dump_verify_timeout_ms`, `optimize_timeout_ms` | — | Operation-specific deadlines; `0` uses `timeout_ms` |
+| `connect_timeout_ms` | `0` | Connect timeout; `0` uses `timeout_ms` |
+| `recv_buffer_size` | `65536` | Receive buffer size; `0` uses the default, and values above 16 MiB are clamped to 16 MiB |
+| `max_response_bytes` | `67108864` (64 MiB) | Maximum response frame; `0` uses the 64 MiB default |
+| `unix_socket_path` | empty | Unix socket path; when set, it takes precedence over TCP |
+| `dump_save_timeout_ms`, `dump_load_timeout_ms`, `dump_verify_timeout_ms`, `optimize_timeout_ms` | `300000` | Operation-specific deadlines in milliseconds; `0` uses `timeout_ms` |
 
 #### SearchResponse
 - `results` - Vector of SearchResult for the current `LIMIT`/`OFFSET` page
@@ -650,7 +704,7 @@ NODE_API_MODULE(mygramdb, Init)
 - `debug` - Optional debug information
 
 #### Error
-- `code()` - Typed `mygram::utils::ErrorCode`; client failures use the 7000 range
+- `code()` - Typed `mygram::utils::ErrorCode`; client failures use the 7000 range (see the [error code reference](https://github.com/libraz/mygram-db/blob/main/spec/error-codes.md))
 - `message()` and `context()` - Error text and optional context
 - `to_string()` - Formatted error text including the numeric code
 
@@ -667,6 +721,7 @@ Key functions:
 - `mygramclient_search_advanced()` - Advanced search with filters
 - `mygramclient_search_with_options()` - Typed filter, fuzzy, highlight, sort, and pagination search
 - `mygramclient_count()` - Count matches
+- `mygramclient_count_with_options()` - Count with typed filters and an explicit query mode
 - `mygramclient_get()` - Get document by key
 - `mygramclient_free_*()` - Free result structures
 
@@ -697,6 +752,10 @@ if (!result) {
 ### C API
 
 Functions return `0` on success and `-1` on error. Use `mygramclient_get_last_error()` for the message and `mygramclient_get_last_error_code()` for the numeric MygramDB error code. A successful operation clears the last error state.
+
+### Argument validation
+
+The client validates arguments before sending and returns `kClientInvalidArgument` (7009) on failure; the C API reports the same code through `mygramclient_get_last_error_code()`. In literal and boolean mode, `Search`, `Count`, and `SearchWithHighlights` refuse an empty or Unicode-whitespace-only query. For a request with no search text, use match-all mode. Invalid option combinations, such as match-all with highlighting, are rejected the same way. The 7000 range is listed in the [error code reference](https://github.com/libraz/mygram-db/blob/main/spec/error-codes.md).
 
 ## License
 

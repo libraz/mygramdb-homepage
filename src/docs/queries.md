@@ -36,6 +36,18 @@ In a single-database configuration, `articles` resolves to that database's table
 127.0.0.1:11016> SEARCH app_db.articles hello world
 ```
 
+### Without search text
+
+Leave the search text out to list rows by filter or count them. The query reads straight from the index, covering every indexed row narrowed by `FILTER`:
+
+```mygram
+127.0.0.1:11016> SEARCH articles FILTER status = 1 LIMIT 20
+127.0.0.1:11016> COUNT articles FILTER status = 1
+OK COUNT 42
+```
+
+`HIGHLIGHT`, `FUZZY`, and `SORT _score` need search text and are refused without it. Queries without search text do not use the query cache. See [Queries Without Search Text](/docs/query-syntax#queries-without-search-text).
+
 ## Boolean Operators
 
 ::: tip Reading the operators
@@ -97,10 +109,11 @@ Filter by column values:
 127.0.0.1:11016> SEARCH articles tech FILTER status = 1
 127.0.0.1:11016> SEARCH articles tech FILTER views > 1000
 127.0.0.1:11016> SEARCH articles tech FILTER created_at >= 1704067200
+127.0.0.1:11016> SEARCH articles tech FILTER deleted_at IS NULL
 ```
 
 ::: warning Filter columns must be configured
-`FILTER` works on columns declared under `tables[*].filters` or `tables[*].required_filters` in the config file. A column that exists in MySQL but is not declared cannot be used as a search-time filter. The same column may be declared in both lists: `required_filters` controls whether a row enters the index, and query-time `FILTER` narrows the indexed rows for each request.
+`FILTER` works on columns declared under `tables[*].filters` or `tables[*].required_filters` in the config file. A column that exists in MySQL but is not declared is not rejected, and it is not filtered either: it has no stored value in any row, so `=`, the ordering operators, and `IS NOT NULL` match nothing, while `!=` and `IS NULL` match every row. The same column may be declared in both lists: `required_filters` controls whether a row enters the index, and query-time `FILTER` narrows the indexed rows for each request.
 :::
 
 Temporal values in a query are numbers. `date`, `datetime`, and `timestamp` columns take Unix epoch seconds (`1704067200` is 2024-01-01 00:00:00 UTC). `time` columns take signed seconds, including negative values and values beyond 24 hours. Do not copy `required_filters` values such as ISO 8601 strings into a query `FILTER`.
@@ -113,7 +126,7 @@ Multiple filters (AND logic):
 
 ### Filter Operators
 
-`FILTER` supports `=`, `!=` / `<>`, `>`, `>=`, `<`, and `<=`, each with a word alias (`EQ`, `NE`, `GT`, `GTE`, `LT`, `LTE`). See [Supported Operators](/docs/query-syntax#supported-operators) for the table.
+`FILTER` supports `=`, `!=` / `<>`, `>`, `>=`, `<`, and `<=`, each with a word alias (`EQ`, `NE`, `GT`, `GTE`, `LT`, `LTE`), plus `IS NULL` and `IS NOT NULL`, which take no value. `c = NULL` compares with the string `NULL`; use `IS NULL` to test for a missing value. See [Supported Operators](/docs/query-syntax#supported-operators) for the table.
 
 ## Sorting
 
@@ -142,7 +155,7 @@ Sort by BM25 relevance score using the reserved `_score` column:
 127.0.0.1:11016> SEARCH articles "machine learning" SORT _score DESC LIMIT 10
 ```
 
-BM25 computes term frequency (TF) and inverse document frequency (IDF) at query time. Tune it with `bm25.k1` (default `1.2`) and `bm25.b` (default `0.75`). `SORT _score` requires `bm25.enable: true`. See [BM25 Relevance Scoring](/docs/query-syntax#bm25-relevance-scoring-sort-score).
+BM25 computes term frequency (TF) and inverse document frequency (IDF) at query time. Tune it with `bm25.k1` (default `1.2`) and `bm25.b` (default `0.75`). `SORT _score` requires search text and `bm25.enable: true`. See [BM25 Relevance Scoring](/docs/query-syntax#bm25-relevance-scoring-sort-score).
 
 ## Highlighting
 
@@ -187,9 +200,11 @@ OK FACET <returned_value_count> <total_distinct_values>
 
 The first header count is the number of values returned on this page. The second is the total number of distinct values for the query, including values omitted by `LIMIT` or `OFFSET`. Each value and its document count are separated by a tab, and an empty line terminates the response. Equal-count values keep a stable order, so pages do not reshuffle ties between requests.
 
-To scope the aggregation to a query, use the same AND/NOT/FILTER/LIMIT clauses as `SEARCH`.
+Without search text, the facet counts every indexed row narrowed by `FILTER`. To scope the aggregation to a query, use the `AND`, `NOT`, `FILTER`, `LIMIT`, and `OFFSET` clauses. `SORT`, `HIGHLIGHT`, and `FUZZY` are not accepted on `FACET` (`ERROR 3000 FACET: Unknown clause: <token>`).
 
-FACET is also exposed over HTTP at `POST /tables/{identity}/facet`. The HTTP body uses `column`, optional `q`, optional `filters`, and optional `limit`.
+`FACET` is subject to the same availability checks as `SEARCH`: `ERROR 6028` while a dump is loading, and `ERROR 6029` while the table is synchronizing or has no initial data yet (see [Table Availability](/docs/query-syntax#table-availability)).
+
+FACET is also exposed over HTTP at `POST /tables/{identity}/facet`. The HTTP body uses `column`, optional `q`, optional `mode`, optional `filters`, optional `limit`, and optional `offset`.
 
 ## Synonym Expansion
 
@@ -214,6 +229,8 @@ Get count without IDs:
 127.0.0.1:11016> COUNT articles golang AND tutorial
 OK COUNT 42
 ```
+
+The search text is optional, so `COUNT articles FILTER status = 1` counts every indexed row that passes the filter.
 
 ## Complete Examples
 
@@ -243,7 +260,7 @@ OK COUNT 42
 
 ## HTTP API
 
-`SEARCH`, `COUNT`, `FACET`, and document GET are also exposed over HTTP using the `/tables/{identity}/...` route shape. HTTP `q` is literal by default; add `"mode": "boolean"` only when `q` is an intentional boolean expression.
+`SEARCH`, `COUNT`, `FACET`, and document GET are also exposed over HTTP using the `/tables/{identity}/...` route shape. HTTP `q` is literal by default; add `"mode": "boolean"` only when `q` is an intentional boolean expression. `q` is optional on `/search`, `/count`, and `/facet`. Without it the query has no search text, whatever `mode` says (`mode` is still validated). A `q` that is empty or only whitespace returns `400` with error code 3000 and the message `Field 'q' must be non-empty`.
 
 ```bash
 curl -X POST http://localhost:8080/tables/articles/search \
@@ -261,7 +278,13 @@ curl -X POST http://localhost:8080/tables/articles/facet \
 curl -X POST http://localhost:8080/tables/articles/search \
   -H "Content-Type: application/json" \
   -d '{"q": "golang AND tutorial", "mode": "boolean", "limit": 10}'
+
+curl -X POST http://localhost:8080/tables/articles/search \
+  -H "Content-Type: application/json" \
+  -d '{"filters": {"status": 1, "deleted_at": {"op": "IS NULL"}}, "limit": 20}'
 ```
+
+`filters` takes `{"col": value}` for equality or `{"col": {"op": "<OP>", "value": value}}`. `IS NULL` and `IS NOT NULL` take no `value`. For any other operator, a missing `value` returns `3006 Missing filter value for column: <col>`.
 
 With two or more configured databases, use `/tables/app_db.articles/...`. Admin commands such as `SET`, `SHOW VARIABLES`, `SYNC`, and `DUMP` remain TCP/CLI-only.
 

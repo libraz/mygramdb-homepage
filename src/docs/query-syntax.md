@@ -9,7 +9,7 @@ head:
 
 # Query Syntax Guide
 
-A query is a set of search terms combined with `AND`, `OR`, `NOT`, parentheses, and quoted phrases, followed by optional `FILTER`, `SORT`, `LIMIT`, and `OFFSET` clauses. This page is the reference. For task-oriented examples, see the [Query Guide](/docs/queries).
+A query is a set of search terms combined with `AND`, `OR`, `NOT`, parentheses, and quoted phrases, followed by optional `FILTER`, `SORT`, `LIMIT`, and `OFFSET` clauses. The search terms can be left out to list or count rows by filter alone. This page is the reference. For task-oriented examples, see the [Query Guide](/docs/queries).
 
 ::: info This is not SQL
 MygramDB queries are a small search command language, not SQL. A query such as `SEARCH articles mysql FILTER status = 1 LIMIT 10` carries only search terms and search options.
@@ -18,6 +18,7 @@ MygramDB queries are a small search command language, not SQL. A query such as `
 ## Table of Contents
 
 - [Basic Syntax](#basic-syntax)
+- [Queries Without Search Text](#queries-without-search-text)
 - [Boolean Operators](#boolean-operators)
 - [Complex Boolean Queries](#complex-boolean-queries)
 - [Operator Precedence](#operator-precedence)
@@ -38,9 +39,11 @@ MygramDB queries are a small search command language, not SQL. A query such as `
 ### Command Format
 
 ```mygram
-SEARCH <table> <query_expression> [FILTER ...] [SORT ...] [LIMIT ...] [OFFSET ...]
-COUNT <table> <query_expression> [FILTER ...]
+SEARCH <table> [<search_text>] [AND ...] [NOT ...] [FILTER ...] [SORT ...] [LIMIT ...] [OFFSET ...]
+COUNT <table> [<search_text>] [AND ...] [NOT ...] [FILTER ...]
 ```
+
+`<search_text>` is the search expression: a term, a quoted phrase, or a boolean expression. It is optional (see [Queries Without Search Text](#queries-without-search-text)). Keywords are case-insensitive; table and column names keep their case. Clauses can appear in any order, and `LIMIT` and `OFFSET` can each appear once.
 
 ::: info
 `<table>` accepts the database-qualified form `` `database.table` `` (e.g. `app_db.articles`). In a
@@ -85,6 +88,28 @@ Example:
 ```mygram
 OK COUNT 42
 ```
+
+---
+
+## Queries Without Search Text
+
+To list pages or count rows by column value alone, leave the search text out. The query then reads straight from the index:
+
+```mygram
+SEARCH articles FILTER status = 1 LIMIT 20
+COUNT articles FILTER status = 1
+```
+
+The search text is omitted when the table name ends the line or a clause keyword follows it directly. The query covers every indexed row, narrowed by the `FILTER` conditions, with rows matching any `NOT` term removed.
+
+- `AND` terms act as the search terms: `SEARCH articles AND golang` searches for `golang`.
+- A leading `NOT` opens a boolean expression, so `SEARCH articles NOT old` has the search text `NOT old`. `SEARCH articles FILTER status = 1 NOT old` has none. Both return the same rows.
+- An empty quoted token is not an omitted expression: `SEARCH articles ""` returns `ERROR 3000 SEARCH requires non-empty search text`.
+- `*` is an ordinary search term, not a wildcard.
+- Trailing whitespace after the table name is not search text. A quoted token made of whitespace is.
+- The query cache is neither read nor filled, so the answer always comes from the current index. In DEBUG output the cache line reads `cache: disabled`.
+- `HIGHLIGHT`, `FUZZY`, and `SORT _score` need search text. They are refused in that order with `ERROR 3000 HIGHLIGHT requires search text`, `ERROR 3000 FUZZY requires search text`, and `ERROR 3007 SORT _score requires search text`.
+- `FACET` and the HTTP routes follow the same rule; see the [Query Guide](/docs/queries#facet-aggregation).
 
 ---
 
@@ -234,7 +259,7 @@ SEARCH <table> 'machine learning'
 
 ### Escape Sequences
 
-Quoted strings support these escape sequences:
+A backslash is an escape only inside a quoted string. Outside quotes it is an ordinary character, so Windows-style paths survive intact. Quoted strings support these escape sequences:
 
 | Sequence | Meaning |
 |----------|---------|
@@ -244,6 +269,10 @@ Quoted strings support these escape sequences:
 | `\\` | Backslash |
 | `\"` | Double quote |
 | `\'` | Single quote |
+| `\xHH` | The byte `0xHH` (two hex digits) |
+| `\<other>` | The character itself; the backslash is dropped |
+
+`\x` without two valid hex digits after it produces a literal `x`. A backslash as the last character of the command returns `ERROR 3000 Unterminated escape sequence at end of input`.
 
 Example:
 ```mygram
@@ -271,21 +300,38 @@ Filter results by column values using the `FILTER` clause.
 ### Syntax
 
 ```mygram
-SEARCH <table> <query> FILTER <column> <operator> <value> [FILTER <col> <op> <val> ...]
+SEARCH <table> [<query>] FILTER <column> <operator> <value> [FILTER <col> <op> <val> ...]
+SEARCH <table> [<query>] FILTER <column> IS [NOT] NULL
 ```
 
-`FILTER` can be repeated. A document must match every filter (AND).
+`FILTER` can be repeated. A document must match every filter (AND). A query can have at most 64 filter conditions.
 
 ### Supported Operators
 
 | Operator | Alias | Meaning |
 |----------|-------|---------|
-| `=` | `EQ` | Equal |
+| `=` | `==`, `EQ` | Equal |
 | `!=` / `<>` | `NE` | Not equal |
 | `>` | `GT` | Greater than |
-| `>=` | `GTE` | Greater than or equal |
+| `>=` | `≥`, `GTE` | Greater than or equal |
 | `<` | `LT` | Less than |
-| `<=` | `LTE` | Less than or equal |
+| `<=` | `≤`, `LTE` | Less than or equal |
+| `IS NULL` | — | The row has no stored value for the column |
+| `IS NOT NULL` | — | The row has a stored value for the column |
+
+The word aliases are case-insensitive. `==`, `≥`, and `≤` need separate tokens (`FILTER price ≥ 100`); the compact `price≥100` form is not recognized. The compact forms `status=1`, `views>=1000`, and `status!=0` are accepted.
+
+`IS`, `NOT`, and `NULL` are separate unquoted tokens, matched case-insensitively, and take no value. Malformed forms return these errors:
+
+| Query | Response |
+|-------|----------|
+| `FILTER c IS` at the end of the line | `ERROR 3006 FILTER requires column, operator, and value` |
+| `FILTER c IS FOO`, `IS NOT` at the end of the line, `IS "NULL"` | `ERROR 3006 Invalid filter operator: IS` |
+| `FILTER c ISNULL` | `ERROR 3006 Invalid filter operator: ISNULL` |
+
+`c = NULL` is not a presence test: it compares the column with the string `NULL`.
+
+A row is `IS NULL` when MySQL stored NULL or when the value could not be converted to the column's configured type at ingest, because such a value is not stored. `required_filters` and MySQL itself judge an unconvertible value as not NULL, so a row admitted by `required_filters ... IS NOT NULL` can still match `FILTER col IS NULL`. See the [filter semantics spec](https://github.com/libraz/mygram-db/blob/main/spec/filter-semantics.md) for the per-type rules.
 
 ### Examples
 
@@ -307,6 +353,12 @@ SEARCH articles tech FILTER priority != 0
 SEARCH articles tech FILTER status <> archived
 ```
 
+**Presence checks:**
+```mygram
+SEARCH articles tech FILTER deleted_at IS NULL
+SEARCH articles FILTER published_at IS NOT NULL LIMIT 20
+```
+
 **With boolean queries:**
 ```mygram
 SEARCH threads (golang OR python) AND tutorial FILTER status = published
@@ -321,7 +373,7 @@ SEARCH threads (golang OR python) AND tutorial FILTER status = published
 - **Date/Time**: query-time `date`, `datetime`, and `timestamp` values are integer Unix epoch seconds; for example, `created_at >= 1704067200` selects values from 2024-01-01 00:00:00 UTC onward. A `time` value is a signed duration in seconds, so `-90000` means minus 25 hours.
 
 ::: warning FILTER requires configuration
-`FILTER` works only on columns registered under `filters` or `required_filters` in `config.yaml`. Any other column is rejected.
+`FILTER` works on columns registered under `filters` or `required_filters` in `config.yaml`. A column that is not registered is not rejected: it has no stored value in any row, so `=`, the ordering operators, and `IS NOT NULL` match nothing, while `!=` and `IS NULL` match every row. A misspelled column name therefore shows up as an empty or unfiltered result, not as an error.
 :::
 
 `required_filters` decides whether a row is indexed at all, and it has its own configuration syntax. Its ISO 8601 and clock-time values do not apply to query-time `FILTER` values. The same column may be listed in both settings: `required_filters` controls index admission, while `FILTER` narrows the indexed rows for each request.
@@ -329,7 +381,7 @@ SEARCH threads (golang OR python) AND tutorial FILTER status = published
 ### Filter Performance
 
 - **Bitmap indexes**: Very fast for low-cardinality columns (e.g., status, category)
-- **Filtering order**: Filters are applied after text search intersection
+- **Filtering order**: `=`, `!=`, `IS NULL`, and `IS NOT NULL` run first, on the filter-index bitmaps. The ordering operators (`>`, `>=`, `<`, `<=`) then run on the surviving candidates: per document when fewer than 4096 remain, on bitmaps otherwise. If a bitmap cannot be allocated, every condition runs per document and the rows returned are the same.
 
 ---
 
@@ -359,6 +411,8 @@ If `SORT` is not specified, results are sorted by **primary key in descending or
 SEARCH threads golang
 -- Equivalent to: SEARCH threads golang SORT id DESC
 ```
+
+The default order and `SORT <primary key>` (or `SORT ASC` / `SORT DESC`) sort only the matches whose primary keys are out of document-ID order, and merge them with the rest. The page is the same one a full sort returns. If a primary key disappears mid-request (a concurrent delete), the request falls back to a full sort.
 
 ### Sorting by Primary Key
 
@@ -394,21 +448,23 @@ SEARCH posts ((mysql OR postgresql) AND database) NOT sqlite SORT _score ASC
 
 ### Performance Considerations
 
-**Sorting Algorithm:**
+**Sorting Algorithm** (for sort columns other than the primary key):
 - **With a small LIMIT**: Uses `partial_sort` when `LIMIT + OFFSET` is less than half of the result set, for O(N × log(K)) work where K = LIMIT + OFFSET.
 - **Otherwise**: Uses a full sort, O(N × log(N)). If `LIMIT` is omitted, the server uses `api.default_limit`; the effective limit and offset still determine which algorithm runs.
 - **Memory**: Sorting can allocate temporary sort-key storage for eligible result sets, so do not assume it is in-place.
 
 **For large result sets (e.g., 1M documents with 800K matches):**
 - Keep `LIMIT + OFFSET` well below the result count to use the partial-sort path.
-- Measure the chosen sort column on production-like data; primary-key sorting still compares the matching results.
+- Measure the chosen sort column on production-like data. Primary-key order is the cheap path: it does not sort the whole result set.
+- In an in-process benchmark (Release build, 2,000,000 synthetic rows, Apple M5 Max, excluding network, protocol parsing, and response formatting), primary-key-order pages without search text took 0.1–0.5 ms at any offset for the three measured filter shapes, and `COUNT` without search text or filters took 0.02 ms.
 - Results are sorted **before** OFFSET and LIMIT are applied, so pagination is correct. For example, 800K matches with `LIMIT 100` use the partial-sort path.
 
 ### Column Validation
 
 - **Primary key**: Always valid
 - **Filter columns**: Must be configured
-- **Non-existent columns**: Rejected with an error
+- **Non-existent columns**: `ERROR 3007 Sort column '<col>' not found...` when the query matches at least one row. A query that matches nothing returns `OK RESULTS 0` before the column is checked, so a misspelled column can go unnoticed on an empty result.
+- **Invalid names**: a column name outside `[A-Za-z0-9_.$-]` returns `ERROR 3007 Invalid sort column`, and `SORT` with no argument returns `ERROR 3007 SORT requires a column name or ASC/DESC`.
 
 ---
 
@@ -430,7 +486,15 @@ SEARCH articles tech LIMIT 10
 **Default:** 100 (configurable via `api.default_limit` in config.yaml)
 **Range:** 1-1000. `api.default_limit` itself must be between 5 and 1000, but an explicit `LIMIT` clause accepts any value from 1 up to 1000.
 
-MySQL-style `LIMIT <offset>,<count>` is also accepted; combining it with a separate `OFFSET` clause is an error.
+MySQL-style `LIMIT <offset>,<count>` is also accepted; combining it with a separate `OFFSET` clause is an error. `LIMIT` and `OFFSET` can each appear once.
+
+| Condition | Response |
+|-----------|----------|
+| `LIMIT` with no argument | `ERROR 3008 LIMIT requires a number or offset,count` |
+| `LIMIT 0`, or a negative bare limit | `ERROR 3008 LIMIT must be positive` |
+| Non-numeric limit | `ERROR 3008 Invalid LIMIT value: <token>` |
+| `LIMIT` given twice | `ERROR 3008 LIMIT specified more than once` |
+| Value above 1000 | `ERROR 3000 LIMIT exceeds maximum of 1000` |
 
 ### OFFSET - Skip Results
 
@@ -444,6 +508,8 @@ SEARCH articles tech LIMIT 10 OFFSET 20
 ```
 
 This returns results 21-30 (skips first 20).
+
+`OFFSET` has no upper bound other than the 32-bit unsigned range. Errors: `ERROR 3009 OFFSET requires a number`, `ERROR 3009 OFFSET must be non-negative`, `ERROR 3009 Invalid OFFSET value: <token>`, and `ERROR 3009 OFFSET specified more than once` (also when `LIMIT <offset>,<count>` already set it).
 
 ### Pagination Examples
 
@@ -464,11 +530,11 @@ SEARCH articles tech LIMIT 10 OFFSET 20
 
 ### Maximum Query Length
 
-MygramDB rejects queries whose combined expression length (search text + AND/NOT terms + FILTER values) exceeds the configured limit.
+MygramDB rejects queries whose combined length exceeds the configured limit. The length is the sum of the search text, the `AND` terms, the `NOT` terms, the filter columns and values, the sort column, and the highlight tags. Omitted search text contributes 0, and an `IS NULL` or `IS NOT NULL` condition contributes only its column name.
 
 - **Default:** 128 characters
 - **Config:** `api.max_query_length` (`0` disables the guard)
-- **Error:** `ERROR 3005 Query expression length (...) exceeds maximum allowed length...`
+- **Error:** `ERROR 3005 Query expression length (<n>) exceeds maximum allowed length of <max> characters. Increase api.max_query_length to permit longer queries.`
 
 Keep boolean expressions compact or raise the limit in `config.yaml` if applications require longer filters.
 
@@ -490,7 +556,7 @@ This query:
 
 ### Pagination Performance
 
-- **OFFSET cost**: O(N) where N = OFFSET (results are still generated, just not returned)
+- **OFFSET cost**: for a sort on a column other than the primary key, the skipped rows are still sorted, so cost grows with `LIMIT + OFFSET`. In primary-key order (the default) the page is taken from the ordered matches, so a large offset costs little.
 - **Best practice**: Use LIMIT with SORT for consistent pagination
 - **Deep pagination**: Large OFFSET values (e.g., 10000+) can be slow
 
@@ -530,7 +596,7 @@ SEARCH articles golang AND tutorial SORT _score LIMIT 20
 
 ### Requirements
 
-`SORT _score` requires `bm25.enable: true`. The server retains normalized text for scoring independently of `memory.verify_text`, which controls n-gram post-filtering.
+`SORT _score` requires search text; without it the query returns `ERROR 3007 SORT _score requires search text`. That check runs before the BM25 check below. It also requires `bm25.enable: true`. The server retains normalized text for scoring independently of `memory.verify_text`, which controls n-gram post-filtering.
 
 | Setting | Why | Error when missing |
 |---------|-----|--------------------|
@@ -567,6 +633,8 @@ The server retains normalized text for the query-level `HIGHLIGHT` feature even 
 ```mygram
 SEARCH <table> <query> HIGHLIGHT [TAG <open> <close>] [SNIPPET_LEN <n>] [MAX_FRAGMENTS <n>]
 ```
+
+`HIGHLIGHT` requires search text. A query without it returns `ERROR 3000 HIGHLIGHT requires search text`.
 
 ### Options
 
@@ -615,6 +683,8 @@ Match terms within a specified Levenshtein edit distance (insertions, deletions,
 SEARCH <table> <query> FUZZY [distance]
 ```
 
+`FUZZY` requires search text. A query without it returns `ERROR 3000 FUZZY requires search text`.
+
 ### Parameters
 
 - **distance** (optional): `1` (default) or `2`
@@ -634,7 +704,7 @@ Fuzzy search pre-filters candidates by length difference to avoid unnecessary di
 
 `FUZZY` returns every document that the same query returns without `FUZZY`, including terms shorter than the configured n-gram size and mixed CJK/ASCII terms, and may add edit-distance matches.
 
-`FUZZY` accepts only `1` or `2`. Other distances return a query error.
+`FUZZY` accepts only `1` or `2`. Other distances return `ERROR 3000 FUZZY distance must be 1 or 2, got: <token>`.
 
 ---
 
@@ -651,16 +721,27 @@ These queries return errors. Syntax errors use code `3000`; an expression that t
 | `SEARCH threads golang AND` | `ERROR 3000 AND requires a term` |
 | `SEARCH threads golang NOT` | `ERROR 3000 NOT requires a term` |
 | `SEARCH threads "golang tutorial` | `ERROR 3000 Unclosed quote: "` |
+| `SEARCH` | `ERROR 3000 SEARCH requires a table name` |
+| `SEARCH threads ""` | `ERROR 3000 SEARCH requires non-empty search text` |
+| `SEARCH threads golang ORDER BY id` | `ERROR 3000 ORDER BY is not supported. Use SORT instead. Example: SEARCH table text SORT column DESC` |
 
 Empty parentheses or an operator with nothing on one side inside a group fail in the boolean parser, with a message such as `Expected term or opening parenthesis '('`.
 
-### Invalid Filters
+### Table Availability
 
-**Non-existent table:**
+`SEARCH`, `COUNT`, `GET`, and `FACET` check the server and table state in this order and return the first failure:
+
+1. `ERROR 6028 Server is loading, please try again later` while a dump load is running.
+2. `ERROR 4007 Table not found: <name>` for an unknown table. A bare table name under a multi-database configuration returns `ERROR 4007 Bare table names are not supported; use <database>.<table>: <name>`. This comes before the two 6029 checks, even when the table is also synchronizing.
+3. `ERROR 6029 Table '<database>.<table>' is synchronizing, please try again later` while a `SYNC` gates reads of the table.
+4. `ERROR 6029 Table '<database>.<table>' has no initial data yet, please try again later` for a configured table that has not loaded yet.
+
 ```mygram
 SEARCH nonexistent tech
 ERROR 4007 Table not found: nonexistent
 ```
+
+### Invalid Filters
 
 **Invalid filter column:**
 ```mygram
@@ -670,19 +751,21 @@ ERROR 3006 Invalid filter column
 
 ### Invalid Sorting
 
-**Non-existent column:**
+**Non-existent column** (when the query matches at least one row; an empty result returns `OK RESULTS 0`):
 ```mygram
 SEARCH articles tech SORT nonexistent DESC
 ERROR 3007 Sort column 'nonexistent' not found. Column does not exist as filter column or primary key. Check column name spelling.
 ```
 
+The full list of codes is in the [error code reference](https://github.com/libraz/mygram-db/blob/main/spec/error-codes.md).
+
 ---
 
 ## Performance Tips
 
-Each `SEARCH` runs through a fixed pipeline: the query is parsed to an AST, n-gram lookup produces candidate documents, then AND/NOT/FILTER narrow that candidate set in sequence before SORT and LIMIT/OFFSET produce the final page. The tips below each target one stage of this pipeline, and the DEBUG command reports timing per stage using these same names.
+Each `SEARCH` runs through a fixed pipeline: the query is parsed to an AST, n-gram lookup produces candidate documents (a query without search text starts from every indexed row instead), then AND/NOT/FILTER narrow that candidate set in sequence before SORT and LIMIT/OFFSET produce the final page. The tips below each target one stage of this pipeline, and the DEBUG command reports timing per stage using these same names.
 
-<DocDiagram name="query-pipeline" alt="A query is parsed to an AST, n-gram lookup produces candidates, AND intersection, NOT exclusion, and FILTER application shrink the candidate set in that order, then SORT uses partial sort only when LIMIT plus OFFSET is less than half of the result set. OFFSET and LIMIT are applied last before results are returned." />
+<DocDiagram name="query-pipeline" alt="A query is parsed to an AST, n-gram lookup produces candidates (or every indexed row when there is no search text), AND intersection, NOT exclusion, and FILTER application shrink the candidate set in that order, then SORT uses partial sort only when LIMIT plus OFFSET is less than half of the result set. OFFSET and LIMIT are applied last before results are returned." />
 
 ### 1. Place Restrictive Terms First
 
@@ -730,7 +813,7 @@ Filters on indexed columns are faster than text search on those terms.
 
 ### 5. Keep Sorted Pages Small
 
-The server uses a partial sort when `LIMIT + OFFSET` is less than half of the matching result count. If `LIMIT` is omitted, `api.default_limit` supplies the effective value. A large offset can therefore require a full sort even when the requested page is small.
+For sort columns other than the primary key, the server uses a partial sort when `LIMIT + OFFSET` is less than half of the matching result count. If `LIMIT` is omitted, `api.default_limit` supplies the effective value. A large offset can therefore require a full sort even when the requested page is small.
 
 ```mygram
 -- A small page can use partial sort when it is less than half of the matches
@@ -756,24 +839,27 @@ Consider alternative pagination strategies for deep results (e.g., cursor-based)
 
 Boolean-query cache keys preserve parsed token, quote, and parenthesis structure. Queries whose full-width whitespace, parentheses, or quoting produce different expressions use separate cache entries; equivalent Unicode whitespace that parses identically may share an entry.
 
+Queries without search text neither read nor fill the cache, so repeating one does not get cheaper. DEBUG shows `cache: disabled` for them.
+
 ---
 
 ## COUNT Command
 
-All boolean query syntax works with `COUNT` as well:
+All boolean query syntax works with `COUNT` as well. The search text is optional: `COUNT <table> FILTER ...` counts all indexed rows that pass the filters.
 
 ```mygram
-COUNT <table> <query_expression> [FILTER ...]
+COUNT <table> [<query_expression>] [FILTER ...]
 ```
 
 Examples:
 ```mygram
+COUNT articles FILTER status = 1
 COUNT threads (golang OR python) AND tutorial
 COUNT articles tech FILTER status = 1 FILTER category = ai
 COUNT posts database AND (mysql OR postgresql) NOT sqlite
 ```
 
-**Note:** COUNT does not support SORT, LIMIT, or OFFSET (not needed for counting).
+**Note:** COUNT accepts only `AND`, `NOT`, and `FILTER` clauses. `SORT` returns `ERROR 3000 COUNT does not support SORT clause. Use SEARCH if you need sorted results.`, and any other clause returns `ERROR 3000 COUNT only supports AND, NOT and FILTER clauses`.
 
 ---
 
@@ -846,11 +932,13 @@ SYNC STATUS
 ```mygram
 OK SYNC_STATUS
 table=articles status=IN_PROGRESS progress=10000/25000 rows (40.0%) rate=5000 rows/s
+END
 ```
 
 ```mygram
 OK SYNC_STATUS
 table=articles status=COMPLETED rows=25000 time=5.2s gtid=uuid:123 replication=STARTED
+END
 ```
 
 When no sync has run:
@@ -858,6 +946,7 @@ When no sync has run:
 ```mygram
 OK SYNC_STATUS
 status=IDLE message="No sync operation performed"
+END
 ```
 
 **See [SYNC Command Guide](/docs/sync-command) for detailed field descriptions.**

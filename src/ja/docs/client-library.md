@@ -13,6 +13,8 @@ head:
 
 libmygramclient は、MygramDB に同梱される C/C++クライアント SDK です。TCP プロトコルで MygramDB に接続してクエリを実行します。C++17 API と、ネイティブ統合や言語バインディング向けの C API を提供します。MygramDB をインストールすると、ヘッダー、ライブラリ、CMake パッケージ、pkg-config メタデータも一緒に入ります。
 
+ライブラリのバージョンは 2.1.0、共有ライブラリは `libmygramclient.so.2`（soname 2）です。以前の 2.x ビルドにリンクしたバイナリは、再ビルドなしでそのまま動作します。
+
 ::: info 読み始める前に
 このライブラリは MygramDB の TCP プロトコルを扱う薄いクライアントです。検索の文法や結果の意味はサーバー側と同じなので、クエリの詳細は[クエリ構文ガイド](/ja/docs/query-syntax)も併せて参照してください。
 :::
@@ -48,8 +50,8 @@ sudo make install
 
 ヘッダーは `<prefix>/include/mygramdb` に、ライブラリは `<prefix>/lib`（またはプラットフォームのライブラリディレクトリ）にインストールされます。さらに `MygramDBClient` CMake パッケージと `mygramclient.pc` も入ります。標準外の場所へインストールした場合は、ビルドツールの prefix または `PKG_CONFIG_PATH` を設定してください。
 
-::: warning C/C++ クライアントの再ビルド
-共有ライブラリの soname は 2（`VERSION 2.0.0`）です。公開検索式構造体のレイアウトが変わったため、現在のヘッダーで C/C++ プログラムを再ビルドしてリンクし直してください。
+::: info ABI の互換性
+共有ライブラリは `VERSION 2.1.0`、`SOVERSION 2` です。soname 2 の範囲内でマイナーバージョンが加えるのはシンボルだけなので、以前の 2.x ライブラリに対してビルドしたプログラムは、再ビルドなしでそのまま動作します。soname 1 に対してビルドしたプログラムは、公開検索式構造体のレイアウトが変わったため、現在のヘッダーで再ビルドして再リンクしてください。
 :::
 
 ## C++ API
@@ -188,6 +190,28 @@ if (!result) {
 }
 ```
 
+`FilterOp::kIsNull` と `FilterOp::kIsNotNull` は、カラムに値が保存されていないドキュメント、保存されているドキュメントにそれぞれマッチします。どちらも `value` は空にしてください。空でない値は拒否されます。
+
+```cpp
+SearchOptions options;
+options.limit = 50;
+options.filters = {{"deleted_at", FilterOp::kIsNull, ""}};
+```
+
+`QueryMode::kMatchAll` はテキストなしで検索します。`query` は空にする必要があり、検索式は送信されないため、`and_terms` が検索語として働き、フィルタが行を絞り込みます。`highlight`、`fuzzy_distance`、`_score` ソートと組み合わせると、何も送信されないまま `kClientInvalidArgument`（7009）で失敗します。
+
+```cpp
+SearchOptions options;
+options.query_mode = QueryMode::kMatchAll;
+options.limit = 20;
+options.and_terms = {"technology"};
+options.filters = {{"status", FilterOp::kEqual, "active"}};
+
+auto result = client.Search("app_db.articles", "", options);
+```
+
+リテラルモードと Boolean モードでは、空のクエリや Unicode 空白だけのクエリも同じコードで拒否されます。検索テキストのないリクエストには `kMatchAll` を使ってください。
+
 ### COUNT クエリ
 
 ```cpp
@@ -197,6 +221,16 @@ if (result) {
 } else {
     std::cerr << "Count失敗: " << result.error().message() << "\n";
 }
+```
+
+語ベクターを受け取るオーバーロードで指定できるのは、`and_terms`、`not_terms`、等価フィルタです。比較フィルタ、`IS NULL` フィルタ、match-all のカウントには `CountOptions` を渡します。フィールドは `SearchOptions` と同じ `query_mode`、`and_terms`、`not_terms`、`filters` です。デフォルトコンストラクタは explicit なので、`Count(table, query, {})` は引き続き語ベクターのオーバーロードを選びます。
+
+```cpp
+CountOptions count_options;
+count_options.query_mode = QueryMode::kMatchAll;
+count_options.filters = {{"deleted_at", FilterOp::kIsNull, ""}};
+
+auto active = client.Count("app_db.articles", "", count_options);
 ```
 
 ### FACET のページネーション
@@ -375,6 +409,7 @@ if (simplified) {
 
 ```c
 #include <mygramdb/mygramclient_c.h>
+#include <inttypes.h>
 #include <stdio.h>
 
 int main() {
@@ -410,8 +445,8 @@ int main() {
     // 検索
     MygramSearchResult_C* result = NULL;
     if (mygramclient_search(client, "app_db.articles", "hello", 100, 0, &result) == 0) {
-        printf("%llu件の結果を発見（%zu件表示）:\n",
-               result->total_count, result->count);
+        printf("%" PRIu64 "件の結果を発見（%zu件表示）:\n",
+               (uint64_t)result->total_count, result->count);
         for (size_t i = 0; i < result->count; i++) {
             printf("  - %s\n", result->primary_keys[i]);
         }
@@ -475,7 +510,7 @@ if (!authenticated) {
 
 ### 高度な検索（C API）
 
-新しいコードでは `MygramSearchOptions_C` と `mygramclient_search_with_options` を使ってください。構造体はゼロ初期化し、`struct_size` を設定します。型付きフィルタは `=`、`!=`、`>`、`>=`、`<`、`<=`、`fuzzy_distance` は `1` または `2` を使えます。Boolean 式をリテラル検索ではなくそのまま送るには、`query_mode` を `MYGRAM_QUERY_BOOLEAN` にします。
+新しいコードでは `MygramSearchOptions_C` と `mygramclient_search_with_options` を使ってください。構造体はゼロ初期化し、`struct_size` を設定します。型付きフィルタは `=`、`!=`、`>`、`>=`、`<`、`<=`（`MYGRAM_FILTER_EQ` から `MYGRAM_FILTER_LTE`）に加えて、`MYGRAM_FILTER_IS_NULL` と `MYGRAM_FILTER_IS_NOT_NULL` を使えます。この 2 つの `value` は `NULL` または `""` にしてください。`fuzzy_distance` は `1` または `2` です。Boolean 式をリテラル検索ではなくそのまま送るには、`query_mode` を `MYGRAM_QUERY_BOOLEAN` にします。テキストなしで検索するには `MYGRAM_QUERY_MATCH_ALL` にします。この場合 `query` は `NULL` または `""` にでき、C++ と同じ制限（ハイライト、あいまい検索、`_score` ソートは使えない）があり、違反すると 7009 で失敗します。
 
 `MygramSearchOptions_C` の `sort_desc` は、0 以上なら降順、負数なら昇順です。そのため、型付き構造体をゼロ初期化するとデフォルトの降順になります。旧 `mygramclient_search_advanced()` 関数の `sort_desc` 引数は別の規則で、`0` が昇順、`0` 以外が降順です。
 
@@ -507,6 +542,25 @@ MygramSearchResultWithHighlights_C* result = NULL;
 if (mygramclient_search_with_options(client, "app_db.articles",
         "technology OR programming", &options, &result) == 0) {
     mygramclient_free_search_result_with_highlights(result);
+}
+```
+
+同じ型付き句を使うカウントには `mygramclient_count_with_options` を使います。`MygramCountOptions_C` はゼロ初期化して `struct_size` を設定し、`query_mode`、`and_terms`/`and_count`、`not_terms`/`not_count`、`filters`/`filter_count` を指定します。match-all モードではクエリに `NULL` または空文字列を渡します。
+
+```c
+MygramFilter_C live[] = {
+    {.key = "deleted_at", .op = MYGRAM_FILTER_IS_NULL, .value = NULL},
+};
+MygramCountOptions_C count_options = {0};
+count_options.struct_size = sizeof(count_options);
+count_options.query_mode = MYGRAM_QUERY_MATCH_ALL;
+count_options.filters = live;
+count_options.filter_count = 1;
+
+uint64_t total = 0;
+if (mygramclient_count_with_options(client, "app_db.articles", NULL,
+                                    &count_options, &total) == 0) {
+    printf("%" PRIu64 " 件の有効なドキュメント\n", total);
 }
 ```
 
@@ -642,11 +696,11 @@ NODE_API_MODULE(mygramdb, Init)
 | `host` | `"127.0.0.1"` | サーバーホスト名 |
 | `port` | `11016` | サーバーポート |
 | `timeout_ms` | `5000` | 通常操作のタイムアウト |
-| `connect_timeout_ms` | — | 接続タイムアウト。`0` なら `timeout_ms` を使用 |
-| `recv_buffer_size` | `65536` | 受信バッファサイズ |
-| `max_response_bytes` | — | 最大レスポンスフレーム。`0` なら 64 MiB を使用 |
-| `unix_socket_path` | — | Unix ソケットのパス。設定時は TCP より優先 |
-| `dump_save_timeout_ms`、`dump_load_timeout_ms`、`dump_verify_timeout_ms`、`optimize_timeout_ms` | — | 操作別の期限。`0` なら `timeout_ms` を使用 |
+| `connect_timeout_ms` | `0` | 接続タイムアウト。`0` なら `timeout_ms` を使用 |
+| `recv_buffer_size` | `65536` | 受信バッファサイズ。`0` ならデフォルト、16 MiB を超える値は 16 MiB に切り詰め |
+| `max_response_bytes` | `67108864`（64 MiB） | 最大レスポンスフレーム。`0` なら 64 MiB を使用 |
+| `unix_socket_path` | 空 | Unix ソケットのパス。設定時は TCP より優先 |
+| `dump_save_timeout_ms`、`dump_load_timeout_ms`、`dump_verify_timeout_ms`、`optimize_timeout_ms` | `300000` | 操作別の期限（ミリ秒）。`0` なら `timeout_ms` を使用 |
 
 #### SearchResponse
 
@@ -656,7 +710,7 @@ NODE_API_MODULE(mygramdb, Init)
 
 #### Error
 
-- `code()` - 型付きの `mygram::utils::ErrorCode`。クライアントエラーは 7000番台
+- `code()` - 型付きの `mygram::utils::ErrorCode`。クライアントエラーは 7000番台（[エラーコード一覧](https://github.com/libraz/mygram-db/blob/main/spec/error-codes.md)を参照）
 - `message()` と `context()` - エラーテキストと任意のコンテキスト
 - `to_string()` - 数値コードを含む整形済みエラーテキスト
 
@@ -674,6 +728,7 @@ NODE_API_MODULE(mygramdb, Init)
 - `mygramclient_search_advanced()` - フィルタ付き高度な検索
 - `mygramclient_search_with_options()` - 型付きフィルタ、あいまい検索、ハイライト、ソート、ページネーション検索
 - `mygramclient_count()` - マッチ数カウント
+- `mygramclient_count_with_options()` - 型付きフィルタとクエリモードを指定したカウント
 - `mygramclient_get()` - キーでドキュメント取得
 - `mygramclient_free_*()` - 結果構造体の解放
 
@@ -704,6 +759,10 @@ if (!result) {
 ### C API
 
 関数は成功時に `0`、エラー時に `-1` を返します。メッセージは `mygramclient_get_last_error()`、数値の MygramDB エラーコードは `mygramclient_get_last_error_code()` で取得します。成功した操作は最後のエラー状態をクリアします。
+
+### 引数の検証
+
+クライアントは送信前に引数を検証し、失敗した場合は `kClientInvalidArgument`（7009）を返します。C API では同じコードを `mygramclient_get_last_error_code()` で取得できます。リテラルモードと Boolean モードでは、`Search`、`Count`、`SearchWithHighlights` が空のクエリと Unicode 空白だけのクエリを拒否します。検索テキストのないリクエストには match-all モードを使ってください。match-all とハイライトの併用のような無効なオプションの組み合わせも、同じく拒否されます。7000番台のコードは[エラーコード一覧](https://github.com/libraz/mygram-db/blob/main/spec/error-codes.md)にまとまっています。
 
 ## ライセンス
 
