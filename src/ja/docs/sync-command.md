@@ -114,7 +114,7 @@ ERROR 4012 Memory critically low. Cannot start SYNC.
 | `4010` | そのテーブルを sync マネージャーが管理していない（`Table '<database>.<table>' not found`） |
 | `4011` | 実行中の `SYNC` を含め、別の長時間操作が操作枠を保持している（`Cannot start SYNC while SYNC (<database>.<table>) is in progress`。括弧内は同期中のテーブル）、またはそのテーブルの前のワーカーを待機中（`SYNC for '<database>.<table>' is being restarted; please retry shortly`） |
 
-`SYNC` は全テーブルを通じて同時に 1 つだけ実行されます。`SYNC` がすでに実行中の場合はどれも `4011` を返すので、メッセージではなくコードで判定してください。同じコードで `SYNC already in progress for '<database>.<table>'` という文面になることもまれにあります。
+`SYNC` は全テーブルを通じて同時に 1 つだけ実行されます。`SYNC` がすでに実行中の場合はどれも `4011` を返すので、メッセージではなくコードで判定してください。メッセージには、そのとき実行権を持っている処理が入ります。実行中の `SYNC` とそのテーブルのこともあれば、自動スナップショットのような別の長時間処理のこともあります。
 | `4012` | メモリが危機的に不足している |
 | `4013` | ワーカースレッドを作成できなかった（`Failed to create sync thread: <detail>`） |
 

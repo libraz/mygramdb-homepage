@@ -114,7 +114,7 @@ ERROR 4012 Memory critically low. Cannot start SYNC.
 | `4010` | The table is not tracked by the sync manager (`Table '<database>.<table>' not found`) |
 | `4011` | Another long operation holds the slot, including any running `SYNC` (`Cannot start SYNC while SYNC (<database>.<table>) is in progress`, naming the table being synced), or the table's previous worker is still being joined (`SYNC for '<database>.<table>' is being restarted; please retry shortly`) |
 
-One `SYNC` runs at a time across all tables. Every case where a `SYNC` is already running returns `4011`, so branch on the code, not the text. A rare variant of the same code reads `SYNC already in progress for '<database>.<table>'`.
+One `SYNC` runs at a time across all tables. Every case where a `SYNC` is already running returns `4011`, so branch on the code, not the text. The message names whichever operation holds the claim: the running `SYNC` and its table, or another long-running operation such as an automatic snapshot.
 | `4012` | Memory critically low |
 | `4013` | The worker thread could not be created (`Failed to create sync thread: <detail>`) |
 
