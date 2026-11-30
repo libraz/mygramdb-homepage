@@ -50,26 +50,26 @@ sudo apt-get install -y \
   build-essential \
   libmysqlclient-dev \
   libicu-dev \
-  pkg-config \
-  wget \
-  lsb-release \
-  software-properties-common \
-  gnupg
+  libreadline-dev \
+  pkg-config
 
-# Install LLVM/Clang 18 (required for consistent formatting)
+# Install clang-format and clang-tidy version 18 (required for consistent formatting)
 # IMPORTANT: Version 18 is required to match CI environment
+sudo apt-get install -y clang-format-18 clang-tidy-18
+
+# Put the LLVM 18 tools first on PATH (add this line to your shell profile)
+export PATH=/usr/lib/llvm-18/bin:$PATH
+```
+
+Ubuntu 26.04 carries LLVM 18 (18.1.8) in its own archive, which is what CI installs. `apt.llvm.org` publishes no LLVM 18 build for 26.04. On Ubuntu 22.04 or 24.04, the `llvm.sh` script from `apt.llvm.org` installs it instead:
+
+```bash
 wget https://apt.llvm.org/llvm.sh
 chmod +x llvm.sh
 sudo ./llvm.sh 18
-
-# Install clang-format, clang-tidy, and clangd version 18
-sudo apt-get install -y clang-format-18 clang-tidy-18 clangd-18
-
-# Set version 18 as default
-sudo update-alternatives --install /usr/bin/clang-format clang-format /usr/bin/clang-format-18 100
-sudo update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-18 100
-sudo update-alternatives --install /usr/bin/clangd clangd /usr/bin/clangd-18 100
 ```
+
+`clangd` is optional and only needed for the editor setup below. Install the `clangd-18` package if your release provides it.
 
 ## Verify Installation
 
@@ -96,6 +96,9 @@ make test
 
 # Format code
 make format
+
+# One-time: enable the repository's pre-commit format check
+make setup
 ```
 
 After building, `compile_commands.json` will be generated in the `build/` directory. This file is required for clangd and clang-tidy to work correctly.
@@ -273,6 +276,18 @@ cmake --build build-libfuzzer --target binary_input_fuzz -j
 ./build-libfuzzer/bin/binary_input_fuzz -runs=100000
 ```
 
+### Specification checks
+
+```bash
+# Verify that every source citation under spec/ still resolves
+make spec-check
+
+# Regenerate spec/surface.snapshot.txt from the built server (mygramdb --print-surface)
+make surface-snapshot
+```
+
+Review the diff of `spec/surface.snapshot.txt` before committing it.
+
 ## Troubleshooting
 
 ### "clangd: Unable to find compile_commands.json"
@@ -288,12 +303,9 @@ cmake --build build-libfuzzer --target binary_input_fuzz -j
 brew install llvm@18
 ln -sf "$(brew --prefix llvm@18)/bin/clang-tidy" "$(brew --prefix)/bin/clang-tidy"
 
-# Linux
-wget https://apt.llvm.org/llvm.sh
-chmod +x llvm.sh
-sudo ./llvm.sh 18
+# Linux (Ubuntu 26.04; on 22.04/24.04 install LLVM 18 with llvm.sh first, see Prerequisites)
 sudo apt-get install -y clang-tidy-18
-sudo update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-18 100
+export PATH=/usr/lib/llvm-18/bin:$PATH
 ```
 
 ### "Many errors in VS Code after opening project"
@@ -312,12 +324,9 @@ sudo update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang
 brew install llvm@18
 ln -sf "$(brew --prefix llvm@18)/bin/clang-format" "$(brew --prefix)/bin/clang-format"
 
-# Linux
-wget https://apt.llvm.org/llvm.sh
-chmod +x llvm.sh
-sudo ./llvm.sh 18
+# Linux (Ubuntu 26.04; on 22.04/24.04 install LLVM 18 with llvm.sh first, see Prerequisites)
 sudo apt-get install -y clang-format-18
-sudo update-alternatives --install /usr/bin/clang-format clang-format /usr/bin/clang-format-18 100
+export PATH=/usr/lib/llvm-18/bin:$PATH
 ```
 
 Verify the version:
@@ -329,7 +338,7 @@ clang-format --version  # Should show 18.x.x
 ## Quick Start Checklist
 
 - [ ] Install cmake
-- [ ] Install LLVM 18 (clang-format-18, clang-tidy-18, clangd-18)
+- [ ] Install LLVM 18 (clang-format-18, clang-tidy-18, optionally clangd-18)
 - [ ] Verify clang-format --version shows 18.x.x
 - [ ] Install MySQL client library
 - [ ] Install ICU library
@@ -358,7 +367,7 @@ When implementing features or making changes, prioritize in this order:
 
 ## Linux CI Testing (macOS Developers)
 
-Use the Docker development environment to check Linux-specific headers and compiler behavior. It uses Ubuntu 22.04; GitHub Actions uses `ubuntu-latest` and different build options. Run Docker checks in a separate working copy so they do not reuse the native `build/` cache.
+Use the Docker development environment to check Linux-specific headers and compiler behavior. It uses Ubuntu 26.04; GitHub Actions uses `ubuntu-latest` and different build options. Run Docker checks in a separate working copy so they do not reuse the native `build/` cache.
 
 ```bash
 make docker-ci-check

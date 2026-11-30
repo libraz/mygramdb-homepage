@@ -50,26 +50,26 @@ sudo apt-get install -y \
   build-essential \
   libmysqlclient-dev \
   libicu-dev \
-  pkg-config \
-  wget \
-  lsb-release \
-  software-properties-common \
-  gnupg
+  libreadline-dev \
+  pkg-config
 
-# LLVM/Clang 18 をインストール（一貫したフォーマットのため必須）
+# clang-format と clang-tidy のバージョン 18 をインストール（一貫したフォーマットのため必須）
 # 重要: CI 環境と一致させるためバージョン 18 が必要
+sudo apt-get install -y clang-format-18 clang-tidy-18
+
+# LLVM 18 のツールを PATH の先頭に置く（この行はシェルのプロファイルに追加）
+export PATH=/usr/lib/llvm-18/bin:$PATH
+```
+
+Ubuntu 26.04 は LLVM 18（18.1.8）を標準のアーカイブで提供しており、CI もこれをインストールします。`apt.llvm.org` には 26.04 向けの LLVM 18 がありません。Ubuntu 22.04 と 24.04 では、代わりに `apt.llvm.org` の `llvm.sh` でインストールできます。
+
+```bash
 wget https://apt.llvm.org/llvm.sh
 chmod +x llvm.sh
 sudo ./llvm.sh 18
-
-# clang-format、clang-tidy、clangd バージョン 18 をインストール
-sudo apt-get install -y clang-format-18 clang-tidy-18 clangd-18
-
-# バージョン 18 をデフォルトに設定
-sudo update-alternatives --install /usr/bin/clang-format clang-format /usr/bin/clang-format-18 100
-sudo update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-18 100
-sudo update-alternatives --install /usr/bin/clangd clangd /usr/bin/clangd-18 100
 ```
+
+`clangd` は任意で、後述のエディタ設定でのみ使います。ご利用のリリースに `clangd-18` パッケージがあればインストールしてください。
 
 ## インストールの確認
 
@@ -96,6 +96,9 @@ make test
 
 # コードをフォーマット
 make format
+
+# 初回のみ: リポジトリの pre-commit フォーマットチェックを有効化
+make setup
 ```
 
 ビルド後、`compile_commands.json` が `build/` ディレクトリに生成されます。このファイルは clangd と clang-tidy が正しく動作するために必要です。
@@ -270,6 +273,18 @@ cmake --build build-libfuzzer --target binary_input_fuzz -j
 ./build-libfuzzer/bin/binary_input_fuzz -runs=100000
 ```
 
+### 仕様チェック
+
+```bash
+# spec/ 配下のソース参照がすべて解決できることを確認
+make spec-check
+
+# ビルド済みサーバー（mygramdb --print-surface）から spec/surface.snapshot.txt を再生成
+make surface-snapshot
+```
+
+`spec/surface.snapshot.txt` の差分は、コミット前に確認してください。
+
 ## トラブルシューティング
 
 ### "clangd: Unable to find compile_commands.json"
@@ -285,12 +300,9 @@ cmake --build build-libfuzzer --target binary_input_fuzz -j
 brew install llvm@18
 ln -sf "$(brew --prefix llvm@18)/bin/clang-tidy" "$(brew --prefix)/bin/clang-tidy"
 
-# Linux
-wget https://apt.llvm.org/llvm.sh
-chmod +x llvm.sh
-sudo ./llvm.sh 18
+# Linux（Ubuntu 26.04。22.04/24.04 では先に llvm.sh で LLVM 18 をインストール。前提条件を参照）
 sudo apt-get install -y clang-tidy-18
-sudo update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-18 100
+export PATH=/usr/lib/llvm-18/bin:$PATH
 ```
 
 ### "Many errors in VS Code after opening project"
@@ -309,12 +321,9 @@ sudo update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang
 brew install llvm@18
 ln -sf "$(brew --prefix llvm@18)/bin/clang-format" "$(brew --prefix)/bin/clang-format"
 
-# Linux
-wget https://apt.llvm.org/llvm.sh
-chmod +x llvm.sh
-sudo ./llvm.sh 18
+# Linux（Ubuntu 26.04。22.04/24.04 では先に llvm.sh で LLVM 18 をインストール。前提条件を参照）
 sudo apt-get install -y clang-format-18
-sudo update-alternatives --install /usr/bin/clang-format clang-format /usr/bin/clang-format-18 100
+export PATH=/usr/lib/llvm-18/bin:$PATH
 ```
 
 バージョンを確認します。
@@ -326,7 +335,7 @@ clang-format --version  # 18.x.x であることを確認
 ## クイックスタートチェックリスト
 
 - [ ] cmake をインストール
-- [ ] LLVM 18（clang-format-18、clang-tidy-18、clangd-18）をインストール
+- [ ] LLVM 18（clang-format-18、clang-tidy-18、必要なら clangd-18）をインストール
 - [ ] clang-format --version で 18.x.x が表示されることを確認
 - [ ] MySQL クライアントライブラリをインストール
 - [ ] ICU ライブラリをインストール
@@ -355,7 +364,7 @@ clang-format --version  # 18.x.x であることを確認
 
 ## Linux CI テスト（macOS 開発者向け）
 
-Linux 固有のヘッダーやコンパイラの問題を確認するには、Docker の Ubuntu 22.04 環境を使います。GitHub Actions の `ubuntu-latest` と同一の OS・ビルド設定ではありません。ネイティブビルドと `build/` を共有しない別の作業コピーで実行してください。
+Linux 固有のヘッダーやコンパイラの問題を確認するには、Docker の Ubuntu 26.04 環境を使います。GitHub Actions の `ubuntu-latest` と同一の OS・ビルド設定ではありません。ネイティブビルドと `build/` を共有しない別の作業コピーで実行してください。
 
 ```bash
 make docker-ci-check

@@ -4,7 +4,7 @@ description: Check MygramDB Linux compatibility with Docker-based build, lint, f
 head:
   - - meta
     - name: keywords
-      content: MygramDB Linux testing, Docker CI, GitHub Actions, clang-tidy, ccache, Ubuntu 22.04, cross-platform build
+      content: MygramDB Linux testing, Docker CI, GitHub Actions, clang-tidy, ccache, Ubuntu 26.04, cross-platform build
 ---
 
 # Linux CI Testing with Docker
@@ -29,7 +29,7 @@ You usually find these only when CI fails after a push.
 
 ## Solution
 
-The development image uses Ubuntu 22.04 with the build dependencies. GitHub Actions uses `ubuntu-latest` and enables `MYGRAMDB_PORTABLE_BUILD`; the Docker target does not enable that option. These checks complement CI rather than reproduce its complete environment.
+The development image uses Ubuntu 26.04 with the build dependencies. GitHub Actions uses `ubuntu-latest` and enables `MYGRAMDB_PORTABLE_BUILD`; the Docker target does not enable that option. These checks complement CI rather than reproduce its complete environment.
 
 ## Quick Start
 
@@ -87,8 +87,8 @@ make lint
 
 The `support/dev/Dockerfile` provides this local Linux environment:
 
-- **Base**: Ubuntu 22.04
-- **Compiler**: GCC
+- **Base**: Ubuntu 26.04
+- **Compiler**: GCC (`CC="ccache gcc"`, `CXX="ccache g++"`)
 - **Tools**: clang-format-18, clang-tidy-18, ccache
 - **Dependencies**: libmysqlclient-dev, libicu-dev, etc.
 
@@ -232,8 +232,8 @@ The following describes `support/dev/Dockerfile`, not the current GitHub-hosted 
 
 | Component | Version |
 |-----------|---------|
-| OS | Ubuntu 22.04 |
-| Compiler | GCC (default) + Clang 18 |
+| OS | Ubuntu 26.04 |
+| Compiler | GCC |
 | CMake | Latest from apt |
 | clang-format | 18 |
 | clang-tidy | 18 |
@@ -242,6 +242,8 @@ The following describes `support/dev/Dockerfile`, not the current GitHub-hosted 
 | Readline | libreadline-dev |
 | Coverage | lcov |
 | Cache | ccache |
+
+The image builds with GCC. Clang 18 is installed only for clang-format and clang-tidy.
 
 ## Integration with Git Hooks
 
@@ -295,7 +297,7 @@ make coverage
 | Aspect | macOS (`make build`) | Linux (`make docker-build-linux`) |
 |--------|----------------------|-----------------------------------|
 | Speed | Fast (native) | Slower (containerized) |
-| Environment | Your macOS | Development image (Ubuntu 22.04) |
+| Environment | Your macOS | Development image (Ubuntu 26.04) |
 | Use case | Quick iteration | Pre-push verification |
 | Compiler | Clang (macOS) | GCC (Linux) |
 | Headers | More permissive | Stricter (catches missing includes) |

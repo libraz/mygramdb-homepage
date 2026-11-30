@@ -4,7 +4,7 @@ description: Docker で MygramDB の Linux 互換性を確認します。ネイ�
 head:
   - - meta
     - name: keywords
-      content: MygramDB Linux テスト, Docker CI, GitHub Actions, clang-tidy, ccache, Ubuntu 22.04, クロスプラットフォーム ビルド
+      content: MygramDB Linux テスト, Docker CI, GitHub Actions, clang-tidy, ccache, Ubuntu 26.04, クロスプラットフォーム ビルド
 ---
 
 # Docker による Linux CI テスト
@@ -30,7 +30,7 @@ macOS で開発していると、次のような問題が Linux 環境でしか�
 
 ## 解決策
 
-開発用イメージは Ubuntu 22.04 とビルドに必要な依存ライブラリを使います。GitHub Actions は `ubuntu-latest` を使い、`MYGRAMDB_PORTABLE_BUILD` も有効にします。Docker のターゲットではこのオプションを有効にしません。ローカルの Linux 確認は、CI 全体の再現ではありません。
+開発用イメージは Ubuntu 26.04 とビルドに必要な依存ライブラリを使います。GitHub Actions は `ubuntu-latest` を使い、`MYGRAMDB_PORTABLE_BUILD` も有効にします。Docker のターゲットではこのオプションを有効にしません。ローカルの Linux 確認は、CI 全体の再現ではありません。
 
 ## クイックスタート
 
@@ -89,8 +89,8 @@ make lint
 
 `support/dev/Dockerfile` は、次のローカル Linux 開発環境を作成します。
 
-- **ベース**: Ubuntu 22.04
-- **コンパイラ**: GCC
+- **ベース**: Ubuntu 26.04
+- **コンパイラ**: GCC（`CC="ccache gcc"`、`CXX="ccache g++"`）
 - **ツール**: clang-format-18, clang-tidy-18, ccache
 - **依存関係**: libmysqlclient-dev, libicu-dev など
 
@@ -234,8 +234,8 @@ ccache --set-config=max_size=1G
 
 | コンポーネント | バージョン |
 |--------------|----------|
-| OS | Ubuntu 22.04 |
-| コンパイラ | GCC（デフォルト）+ Clang 18 |
+| OS | Ubuntu 26.04 |
+| コンパイラ | GCC |
 | CMake | apt から最新版 |
 | clang-format | 18 |
 | clang-tidy | 18 |
@@ -244,6 +244,8 @@ ccache --set-config=max_size=1G
 | Readline | libreadline-dev |
 | カバレッジ | lcov |
 | キャッシュ | ccache |
+
+イメージは GCC でビルドします。Clang 18 は clang-format と clang-tidy のためだけにインストールしています。
 
 ## Git Hooks との連携
 
@@ -297,7 +299,7 @@ make coverage
 | 側面 | macOS (`make build`) | Linux (`make docker-build-linux`) |
 |------|----------------------|----------------------------------|
 | 速度 | 高速（ネイティブ） | やや遅い（コンテナ化） |
-| 環境 | 開発用の macOS | 開発用イメージ（Ubuntu 22.04） |
+| 環境 | 開発用の macOS | 開発用イメージ（Ubuntu 26.04） |
 | 用途 | 高速イテレーション | push 前の検証 |
 | コンパイラ | Clang（macOS） | GCC（Linux） |
 | ヘッダー | より寛容 | より厳格（記載漏れを検出） |
