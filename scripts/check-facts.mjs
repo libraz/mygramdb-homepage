@@ -14,6 +14,10 @@
 //      cannot be used to size a current deployment.
 //   3. Pinned image tags and version samples in examples, which stayed at
 //      1.12.0 after the advertised version moved on.
+//   4. Benchmark facts written as static text. Frontmatter cannot interpolate
+//      the snapshot, so a row count there is compared against it, and every
+//      sentence claiming MygramDB matched MySQL FULLTEXT counts requires a
+//      zero difference on every consistency query of the active snapshot.
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -131,6 +135,58 @@ if (siteVersion) {
   }
 }
 
+// --- 4. Static benchmark claims match the active snapshot ---------------------
+
+const activeImport = fs
+  .readFileSync(path.join(root, 'src/data/benchmark.ts'), 'utf-8')
+  .match(/from '\.\/(benchmark-[^']+\.json)'/)?.[1]
+const snapshot = activeImport
+  ? JSON.parse(fs.readFileSync(path.join(root, 'src/data', activeImport), 'utf-8'))
+  : null
+if (!snapshot) problems.push('Could not read the active snapshot import from src/data/benchmark.ts.')
+
+// "1.1M articles", "100K rows", "110万件": value in rows and the rounding the notation allows.
+const ROW_FIGURES = [
+  { pattern: /(\d+(?:\.\d+)?)M (?:articles|rows|documents|docs)\b/g, unit: 1e6, step: 1e5 },
+  { pattern: /(\d+(?:\.\d+)?)K (?:articles|rows|documents|docs)\b/g, unit: 1e3, step: 1e3 },
+  { pattern: /(\d+(?:\.\d+)?)万(?:件|行)/g, unit: 1e4, step: 1e3 }
+]
+const EQUAL_COUNT_CLAIMS = [
+  /same counts? as MySQL FULLTEXT/i,
+  /MySQL FULLTEXT returned the same count/i,
+  /MySQL FULLTEXT と同じ件数/,
+  /件数は MySQL FULLTEXT と同じ/
+]
+
+if (snapshot) {
+  const rows = snapshot.run.datasetRows
+  const mismatched = snapshot.consistency.filter((c) => c.mygramdbCount !== c.mysqlCount)
+  for (const file of walk(path.join(root, 'src'))) {
+    const rel = path.relative(root, file)
+    const lines = fs.readFileSync(file, 'utf-8').split('\n')
+    // Frontmatter is the one place a figure cannot come from the snapshot.
+    if (lines[0] === '---') {
+      const end = lines.indexOf('---', 1)
+      lines.slice(1, end).forEach((line, i) => {
+        for (const { pattern, unit, step } of ROW_FIGURES) {
+          for (const m of line.matchAll(pattern)) {
+            if (Math.abs(Number(m[1]) * unit - rows) >= step / 2 + 1e-6) {
+              problems.push(`${rel}:${i + 2} says "${m[0]}", but the active snapshot has ${rows} rows.`)
+            }
+          }
+        }
+      })
+    }
+    if (!mismatched.length) continue
+    lines.forEach((line, i) => {
+      if (EQUAL_COUNT_CLAIMS.some((p) => p.test(line))) {
+        const which = mismatched.map((c) => `"${c.query}" ${c.mygramdbCount} vs ${c.mysqlCount}`).join(', ')
+        problems.push(`${rel}:${i + 1} claims counts equal to MySQL FULLTEXT, but the snapshot differs: ${which}.`)
+      }
+    })
+  }
+}
+
 // --- report ------------------------------------------------------------------
 
 for (const note of notes) console.log(`note: ${note}`)
@@ -142,4 +198,7 @@ if (problems.length) {
   process.exit(1)
 }
 
-console.log(`Fact check passed: site advertises v${siteVersion}; no stale index-only memory claims.`)
+console.log(
+  `Fact check passed: site advertises v${siteVersion}; no stale index-only memory claims; ` +
+    'static benchmark claims match the active snapshot.'
+)
