@@ -49,6 +49,8 @@ Writing the config file does not load any data. After starting the server, synch
 **server_id** is the identifier used for a MySQL replication connection. It must not collide with any other MySQL replica or MygramDB instance attached to the same MySQL. With a duplicate, the upstream cannot tell the two apart.
 :::
 
+In the reference tables below, keys marked "Mutable with `SET`" can be changed on a running server; every other key takes effect at the next start.
+
 ## MySQL / MariaDB Connection
 
 MygramDB works with MySQL 8.4/9.7/26.x and MariaDB 10.11+/11.x/12.x. The same `mysql` section is used for both; MygramDB uses a capability probe to select the correct GTID format.
@@ -76,20 +78,36 @@ mysql:
   ignored_ddl_prefixes: []
 ```
 
-`datetime_timezone` controls how MySQL `DATETIME` and `DATE` values, and temporal `required_filters` literals, are interpreted. `TIME` values are durations in seconds and do not use this offset. `TIMESTAMP` values are always handled as UTC.
-
-`connect_timeout_ms`, `read_timeout_ms`, and `write_timeout_ms` are in milliseconds; `session_timeout_sec` is in seconds.
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `host` | string | `127.0.0.1` | Source host |
+| `port` | integer | `3306` | Source port, `1`–`65535` |
+| `user` | string | none (required) | Replication account; must be non-empty after environment overrides |
+| `password` | string | `""` | Account password |
+| `database` | string | none (required) | Default database for `tables`; a non-empty SQL identifier |
+| `use_gtid` | boolean | `true` | Only `true` is accepted |
+| `binlog_format` | string | `ROW` | Asserts the source's value; only `ROW` is accepted |
+| `binlog_row_image` | string | `FULL` | Asserts the source's value; only `FULL` is accepted |
+| `connect_timeout_ms` | integer | `3000` | Connect timeout in milliseconds, `100`–`60000` |
+| `read_timeout_ms` | integer | `3600000` | Read timeout in milliseconds, `1000`–`86400000` |
+| `write_timeout_ms` | integer | `3600000` | Write timeout in milliseconds, `1000`–`86400000` |
+| `session_timeout_sec` | integer | `3600` | Session timeout in seconds, `60`–`86400` |
+| `datetime_timezone` | string | `+00:00` | Offset (`±HH:MM`) used to interpret `DATETIME` and `DATE` values and temporal `required_filters` literals |
+| `ssl_enable` | boolean | `false` | Turns TLS on |
+| `ssl_verify_server_cert` | boolean | `true` | Verifies the server certificate; keep `true` for verified TLS |
+| `ssl_ca` | string | `""` | CA certificate that signed the server certificate; required when `ssl_enable` and `ssl_verify_server_cert` are both `true` |
+| `ssl_cert`, `ssl_key` | string | `""` | Client certificate and key; needed only if the source requires client-certificate authentication |
+| `ignored_ddl_prefixes` | string[] | `[]` | Standalone DDL prefixes to skip; see below |
 
 TLS is disabled by default. The example above enables it, so replace its certificate paths with files on your server. For a source without TLS, set `ssl_enable: false` and remove the certificate paths.
 
-| Key | Role |
-|-----|------|
-| `ssl_enable` | Turns TLS on (default `false`) |
-| `ssl_verify_server_cert` | Verifies the server certificate; keep `true` for verified TLS |
-| `ssl_ca` | Required when verification is on; the CA certificate that signed the server certificate |
-| `ssl_cert`, `ssl_key` | Needed only if the source requires client-certificate authentication; otherwise remove them |
+`TIME` values are durations in seconds and do not use the `datetime_timezone` offset. `TIMESTAMP` values are always handled as UTC.
 
-Environment variables override these `mysql` keys, and they also work when the `mysql` block is absent:
+::: tip DATETIME vs TIMESTAMP
+MySQL `DATETIME` carries no timezone. MygramDB uses `datetime_timezone` to decide which timezone those values are in. `TIMESTAMP` is already normalized to UTC by MySQL, so this setting does not affect it.
+:::
+
+Environment variables override these `mysql` keys, and they also work when the `mysql` block is absent. A variable set to an empty string counts as unset.
 
 | Key | Environment variable |
 |-----|----------------------|
@@ -101,18 +119,14 @@ Environment variables override these `mysql` keys, and they also work when the `
 
 `MYGRAM_MYSQL_PORT` must be an integer from `1` through `65535`; an invalid value stops startup.
 
-`mysql.ignored_ddl_prefixes` is an empty, startup-only list by default. Add a prefix only when you have reviewed an otherwise unclassified standalone DDL `QUERY_EVENT` and know it is safe to skip. Each entry must:
+Add an `ignored_ddl_prefixes` entry only when you have reviewed an otherwise unclassified standalone DDL `QUERY_EVENT` and know it is safe to skip. Each entry must:
 
 - be non-empty and contain no semicolon;
 - begin (case-insensitively) with one of `ALTER`, `ANALYZE`, `CHECK`, `CREATE`, `DROP`, `OPTIMIZE`, `RENAME`, `REPAIR`, or `TRUNCATE`. DML prefixes are rejected.
 
-The list does not override the safety checks for configured tables and databases. `DROP DATABASE` or `DROP SCHEMA` for a configured database still stops replication, even when `DROP` is listed. Changes take effect after a restart.
+The list does not override the safety checks for configured tables and databases. `DROP DATABASE` or `DROP SCHEMA` for a configured database still stops replication, even when `DROP` is listed.
 
-`mysql.binlog_format` and `mysql.binlog_row_image` assert the source server's values; they do not change MySQL or MariaDB settings. Set `binlog_row_metadata=FULL` on the source as well. It is a server setting, not a MygramDB configuration key. See [MySQL Replication](/docs/replication) for the required source and table checks.
-
-::: tip DATETIME vs TIMESTAMP
-MySQL `DATETIME` carries no timezone. MygramDB uses `datetime_timezone` to decide which timezone those values are in. `TIMESTAMP` is already normalized to UTC by MySQL, so this setting does not affect it.
-:::
+`mysql.binlog_format` and `mysql.binlog_row_image` do not change MySQL or MariaDB settings. Set `binlog_row_metadata=FULL` on the source as well. It is a server setting, not a MygramDB configuration key. See [MySQL Replication](/docs/replication) for the required source and table checks.
 
 ### Required MySQL Settings
 
@@ -154,7 +168,7 @@ In production you can scope `SELECT` to just the searchable databases instead of
 
 ## Table Configuration
 
-Each table gets an effective identity of `<database>.<table>`. If `tables[*].database` is omitted, it defaults to `mysql.database`.
+Each table gets an effective identity of `<database>.<table>`.
 
 MygramDB checks source requirements, primary-key uniqueness, foreign-key actions, and column definitions before replication. See [MySQL Replication](/docs/replication#source-and-table-validation) for the refusal conditions and error codes.
 
@@ -179,19 +193,26 @@ tables:
       delimiter: " "
 ```
 
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `name` | string | none (required) | Source table name |
+| `database` | string | value of `mysql.database` | Source database |
+| `primary_key` | string | `id` | A single-column `PRIMARY KEY`, or a single-column `UNIQUE` key declared `NOT NULL` |
+| `text_source.column` | string | none | One text column to index |
+| `text_source.concat` | string[] | none | Two or more columns concatenated before indexing |
+| `text_source.delimiter` | string | `" "` (one space) | Separator inserted between `concat` columns |
+| `required_filters` | list | `[]` | Conditions a row must meet to be indexed; see [Filters](#filters) |
+| `filters` | list | `[]` | Columns available to query-time `FILTER`; see [Filters](#filters) |
+| `ngram_size`, `kanji_ngram_size`, `cross_boundary_ngrams`, `posting` | | | See [N-gram And Posting Lists](#n-gram-and-posting-lists) |
+| `synonyms` | object | disabled | See [Per-table Synonyms](#per-table-synonyms) |
+
+`text_source` takes exactly one of `column` and `concat`.
+
 In a single-database configuration, bare references such as `SEARCH articles hello` work. When the configuration spans two or more databases, all TCP, CLI, C/C++, and HTTP references must use `<database>.<table>`.
 
 ::: info What is a table identity?
 A **table identity** is the name MygramDB uses to refer to one searchable table. With a single database, `articles` is enough; with several, the database has to be included, as in `app_db.articles`.
 :::
-
-`text_source` must specify either:
-
-| Field | Meaning |
-|-------|---------|
-| `column` | Index one text column |
-| `concat` | Concatenate two or more columns before indexing |
-| `delimiter` | Separator used with `concat` (default: space) |
 
 ::: warning Configured column validation
 
@@ -202,22 +223,6 @@ MygramDB checks these rules before replication starts, so the initial loader and
 - Configured primary-key, text-source, and filter columns cannot use `FLOAT`, `JSON`, `GEOMETRY` or its subtypes, `VECTOR`, `ZEROFILL`, `BINARY`, `VARBINARY`, any `BLOB` type, or a type this build cannot decode from a row image.
 - Character columns must use an `utf8mb4`, `utf8`/`utf8mb3`, or `ascii` collation.
 :::
-
-## Identifier and Ingestion Limits
-
-Protocol references use a bare table name only when one database is configured. In a multi-database setup, use `<database>.<table>`. Raw TCP accepts a whitespace-containing reference quoted as one protocol token. The native C/C++ SDK's typed methods reject whitespace in names before constructing a command; raw command methods retain the TCP grammar. For HTTP routes, percent-encode the table identity in the URL.
-
-The ingestion limits below apply per value or document. Size limits are in bytes unless the row says otherwise:
-
-| Item | Limit |
-|------|-------|
-| Stored primary-key value | 1 MiB |
-| Filters per document | 1,000 |
-| Filter name | 1 KiB |
-| String filter value | 64 KiB |
-| Original text and normalized text | 16 MiB each |
-
-The initial `SYNC` rejects a candidate snapshot that exceeds these limits. During binlog ingestion, an oversized value is an error and MygramDB does not advance the applied GTID past that event.
 
 ## Filters
 
@@ -244,6 +249,16 @@ tables:
         op: "IS NULL"
 ```
 
+Each `required_filters` entry takes these keys:
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `name` | string | none (required) | Column name |
+| `type` | string | none (required) | One of the filter types in the table below |
+| `op` | string | none (required) | `=`, `!=`, `<`, `>`, `<=`, `>=`, `IS NULL`, `IS NOT NULL`; a `boolean` filter accepts only `=`, `!=`, `IS NULL`, `IS NOT NULL` |
+| `value` | string, number, or boolean | none | Comparison value; omitted with `IS NULL` and `IS NOT NULL`, required otherwise. An empty string is accepted only for `string`, `varchar`, and `text` |
+| `bitmap_index` | boolean | `false` | Reserved; no effect |
+
 A `value` that cannot be converted to the declared `type`, such as `value: "abc"` for `type: "int"`, is rejected with error 1004. The check runs at configuration load, in `mygramdb -t`, and in `CONFIG VERIFY`, without connecting to the source. At startup the server exits with status 78.
 
 `filters` are search-time filter columns. They do not affect which rows are indexed.
@@ -262,15 +277,40 @@ tables:
         type: "datetime"
 ```
 
-Supported filter types are:
+Each `filters` entry takes these keys:
 
-- signed and unsigned integers of every size, including `mediumint` and `mediumint_unsigned`
-- `double`, `boolean`, `string`, `varchar`, `text`
-- `datetime`, `date`, `timestamp`, `time`
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `name` | string | none (required) | Column name |
+| `type` | string | none (required) | One of the filter types in the table below |
+| `dict_compress` | boolean | `false` | Reserved; no effect |
+| `bitmap_index` | boolean | `false` | Reserved; no effect |
+| `bucket` | string | `""` | `minute`, `hour`, or `day`; reserved, no effect |
+
+A column listed in both `required_filters` and `filters` must have the same `type` in both places.
+
+The configured type must match the column's declaration on the source:
+
+| Filter type | Accepted source declaration |
+|-------------|-----------------------------|
+| `tinyint` | signed `tinyint`, including `tinyint(1)` |
+| `tinyint_unsigned` | `tinyint unsigned` |
+| `smallint` | signed `smallint` |
+| `smallint_unsigned` | `smallint unsigned` |
+| `mediumint` | signed `mediumint` |
+| `mediumint_unsigned` | `mediumint unsigned` |
+| `int` | signed `int` or `integer` |
+| `int_unsigned` | `int unsigned` or `integer unsigned` |
+| `bigint` | signed `bigint` |
+| `bigint_unsigned` | `bigint unsigned` |
+| `double` | `double` or `real` |
+| `string`, `varchar`, `text` | `char`, `varchar`, `tinytext`, `text`, `mediumtext`, or `longtext` |
+| `datetime`, `date`, `timestamp`, `time` | the corresponding source type |
+| `boolean` | signed `tinyint(1)` |
 
 `float`, `enum`, and `set` are not accepted filter types. A `FLOAT` column is also refused as a primary key or text source, because the initial-load result and the binlog row image do not preserve the same value.
 
-A `boolean` filter maps to a signed MySQL `TINYINT(1)`. Boolean values, in query-time `FILTER` and in `required_filters` alike, are `true`/`false` or `1`/`0` in any letter case. A `boolean` required filter supports `=`, `!=`, `IS NULL`, and `IS NOT NULL`.
+Boolean values, in query-time `FILTER` and in `required_filters` alike, are `true`/`false` or `1`/`0` in any letter case.
 
 Date and time filters take different value formats in `required_filters` and in a search-time `FILTER`:
 
@@ -297,7 +337,16 @@ tables:
       use_roaring: "auto"
 ```
 
-`ngram_size` applies to kana, ASCII/alphanumeric text, and other scripts outside CJK ideographs. The omitted default is `2`; set `ngram_size: 1` explicitly only if you need unigram behavior. `kanji_ngram_size` applies only to CJK ideographs; `0` means use `ngram_size`. `cross_boundary_ngrams` controls whether mixed-script boundary n-grams such as `字A` are generated.
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `ngram_size` | integer | `2` | N-gram length for kana, ASCII/alphanumeric text, and other scripts outside CJK ideographs, `1`–`10` |
+| `kanji_ngram_size` | integer | effective `ngram_size` | N-gram length for CJK ideographs only, `0`–`10`; `0` means use `ngram_size` |
+| `cross_boundary_ngrams` | boolean | `true` | Generates n-grams that cross a script boundary, such as `字A` |
+| `posting.block_size` | integer | `128` | Reserved, `8`–`1024` |
+| `posting.freq_bits` | integer | `0` | Reserved; `0`, `4`, or `8` |
+| `posting.use_roaring` | string | `auto` | Reserved; `auto`, `always`, or `never` |
+
+Set `ngram_size: 1` explicitly only if you need unigram behavior.
 
 ::: info What is an N-gram?
 An **N-gram** is a short slice of a string. Because it splits by character rather than by word, it works without a dictionary even in languages that do not separate words with spaces.
@@ -327,6 +376,11 @@ tables:
       file: "/etc/mygramdb/articles-synonyms.tsv"
 ```
 
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `synonyms.enable` | boolean | `false` | Turns synonym expansion on for this table |
+| `synonyms.file` | string | `""` | TSV file of synonym groups; required when `enable` is `true` |
+
 TSV format, one group per line:
 
 ```tsv
@@ -336,6 +390,26 @@ fast	quick	rapid	speedy
 ```
 
 Search for any term in a group expands to the rest of the group. Terms are normalized with the same text normalization settings as the index.
+
+## Identifier and Ingestion Limits
+
+Protocol references use a bare table name only when one database is configured. In a multi-database setup, use `<database>.<table>`.
+
+- Raw TCP: quote a whitespace-containing reference as one protocol token.
+- Native C/C++ SDK: typed methods reject whitespace in names before constructing a command; raw command methods retain the TCP grammar.
+- HTTP: percent-encode the table identity in the URL.
+
+The ingestion limits below apply per value or document. Size limits are in bytes unless the row says otherwise:
+
+| Item | Limit |
+|------|-------|
+| Stored primary-key value | 1 MiB |
+| Filters per document | 1,000 |
+| Filter name | 1 KiB |
+| String filter value | 64 KiB |
+| Original text and normalized text | 16 MiB each |
+
+The initial `SYNC` rejects a candidate snapshot that exceeds these limits. During binlog ingestion, an oversized value is an error and MygramDB does not advance the applied GTID past that event.
 
 ## Replication
 
@@ -348,7 +422,17 @@ replication:
   queue_size: 10000
 ```
 
-`auto_initial_snapshot` defaults to `false`; start the first load explicitly with `SYNC <table>` for each table you want to load. This avoids accidentally loading large tables on startup. Set it to `true` only when startup-time loading is intentional. With `replication.enable: true`, `auto_initial_snapshot: true` requires `start_from: "snapshot"`, for single-table and multi-table deployments alike. `dump.load_on_startup: true` has the same requirement so replication resumes from the GTID stored in the restored dump instead of skipping changes. With replication disabled, both combinations are accepted and `start_from` is neither validated nor used.
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `enable` | boolean | `true` | Follows the source binlog |
+| `server_id` | integer | `0` | Replication client ID, `1`–`4294967295` when replication is enabled, unique among replicas and MygramDB instances on the source. `0` is accepted only with replication disabled |
+| `auto_initial_snapshot` | boolean | `false` | Loads uninitialized tables in the background at startup |
+| `start_from` | string | `snapshot` | Where replication starts; see the table below |
+| `queue_size` | integer | `10000` | Capacity of the binlog reader's event queue, `100`–`1000000` |
+| `reconnect_backoff_min_ms` | integer | `500` | Reserved, `100`–`60000` |
+| `reconnect_backoff_max_ms` | integer | `10000` | Reserved, `1000`–`600000` |
+
+Leave `auto_initial_snapshot` off to start the first load explicitly with `SYNC <table>` for each table you want to load. This avoids accidentally loading large tables on startup. Set it to `true` only when startup-time loading is intentional. With `replication.enable: true`, `auto_initial_snapshot: true` requires `start_from: "snapshot"`, for single-table and multi-table deployments alike. `dump.load_on_startup: true` has the same requirement so replication resumes from the GTID stored in the restored dump instead of skipping changes. With replication disabled, both combinations are accepted and `start_from` is neither validated nor used.
 
 `start_from` accepts:
 
@@ -368,9 +452,30 @@ The TCP listener, and the HTTP listener when enabled, open before the initial lo
 
 With `auto_initial_snapshot: true`, or `dump.load_on_startup: true` when no dump is restored, tables load in the background one at a time in configuration order, each from its own consistent snapshot. A dump restored at startup completes before the listeners open. The server stays not ready until every table has initial data.
 
+<DocDiagram name="startup-initial-index" alt="At startup MygramDB checks the source and tables, then restores the dump file if dump.load_on_startup is set: it validates the dump against the source and replays the binlog from the saved GTID, waiting up to 60 seconds, and an invalid dump is skipped. It then opens the TCP and HTTP listeners. If auto_initial_snapshot is true or a requested dump was not restored, each uninitialized table is loaded in the background, one at a time, with retries for source errors 2000, 2002 and 2004 and a give-up state that logs startup_load_abandoned. Otherwise reads return 6029 until SYNC or DUMP LOAD loads the table. Once every table has data the server is ready." />
+
 The automatic loader retries source failures 2000, 2002, and 2004. The first retry waits 5 seconds and the delay doubles with each consecutive failure, up to 300 seconds. After the fifth retryable failure past the snapshot query, or on a permanent failure, loading of that table stops and the log shows `startup_load_abandoned` at error level with the table, error code, message, and budget used. The process keeps running; correct the cause and run `SYNC <table>`. While an automatic attempt is in flight, `SYNC`, `DUMP SAVE`, `DUMP LOAD`, `OPTIMIZE`, and `REPLICATION START` return error 4011, so run the manual command between attempts or after the loader finishes.
 
 The log records `server_listening` once the listeners are open and `server_ready` once every configured table has initial data. With neither automatic loading nor a startup dump, tables stay empty until `SYNC` or `DUMP LOAD` initializes them, and `server_ready` is logged when the last table is initialized.
+
+## Index Build
+
+```yaml
+build:
+  mode: "select_snapshot"
+  batch_size: 5000
+```
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `mode` | string | `select_snapshot` | Only `select_snapshot` is accepted |
+| `batch_size` | integer | `5000` | Rows fetched per round during the initial load started by `SYNC`, `100`–`100000` |
+| `parallelism` | integer | `2` | Reserved, `1`–`64` |
+| `throttle_ms` | integer | `0` | Reserved, `0`–`10000` |
+
+::: warning Reserved build keys
+`parallelism` and `throttle_ms` are validated but not yet enforced; the initial load is single-threaded and unthrottled.
+:::
 
 ## Memory
 
@@ -386,23 +491,29 @@ memory:
   verify_text: "off"
 ```
 
-`hard_limit_mb` and `soft_target_mb` are reserved and do not enforce a process memory limit. They still have configuration bounds: `hard_limit_mb` accepts `256` through `2147483647`, and `soft_target_mb` accepts `128` through `2147483647`. `arena_chunk_mb` and `minute_epoch` are also reserved. Size the host so the full index and stored normalized text fit in RAM.
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `hard_limit_mb` | integer | `8192` | Reserved; enforces no process memory limit. `256`–`2147483647` |
+| `soft_target_mb` | integer | `4096` | Reserved, `128`–`2147483647` |
+| `arena_chunk_mb` | integer | `64` | Reserved, `1`–`1024` |
+| `minute_epoch` | boolean | `true` | Reserved |
+| `roaring_threshold` | number | `0.18` | Posting-list density, `0.0`–`1.0`, at which a delta-encoded list becomes a Roaring bitmap |
+| `normalize.nfkc` | boolean | `true` | Unicode NFKC normalization |
+| `normalize.width` | string | `narrow` | Character-width handling: `keep`, `narrow`, or `wide` |
+| `normalize.lower` | boolean | `false` | Lowercasing |
+| `verify_text` | string | `off` | N-gram candidate verification: `off`, `ascii`, or `all`; see below |
 
-The `memory.normalize` keys control text normalization:
+Size the host so the full index and stored normalized text fit in RAM.
 
-| Key | Values | Default |
-|-----|--------|---------|
-| `nfkc` | `true` / `false`: Unicode NFKC normalization | `true` |
-| `width` | `keep`, `narrow`, `wide`: character-width handling | `narrow` |
-| `lower` | `true` / `false`: lowercasing | `false` |
-
-These settings affect indexed text and queries alike. A dump must use the same normalization settings as the running configuration.
+The `normalize` settings affect indexed text and queries alike. A dump must use the same normalization settings as the running configuration.
 
 ::: warning About the memory limit
 `hard_limit_mb` does not currently stop the process at the OS level. In production, estimate from the row count, stored text, `verify_text` mode, and cache size, then provision enough RAM.
 :::
 
-`verify_text` controls n-gram candidate verification:
+<DocDiagram name="verify-text" alt="verify_text checks candidate documents from n-gram intersection against stored normalized text and removes false positives before results are returned." />
+
+`verify_text` values:
 
 | Value | Behavior |
 |-------|----------|
@@ -411,6 +522,37 @@ These settings affect indexed text and queries alike. A dump must use the same n
 | `all` | Verify all queries; recommended when exact result semantics matter |
 
 Normal startup retains normalized text regardless of `verify_text`, so `HIGHLIGHT` can use it with `verify_text: "off"` as well. BM25 `_score` sorting also uses stored text to count term frequency.
+
+## Persistence
+
+```yaml
+dump:
+  dir: "/var/lib/mygramdb/dumps"
+  default_filename: "mygramdb.dmp"
+  load_on_startup: false
+  interval_sec: 7200
+  retain: 3
+  restore_memory_budget_mb: 4096
+  restore_max_section_mb: 2048
+```
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `dir` | string | `/var/lib/mygramdb/dumps` | Dump directory |
+| `default_filename` | string | `mygramdb.dmp` | File used by `DUMP SAVE` when no path is given; a basename without `/` or `\`. `DUMP SAVE .` is refused |
+| `load_on_startup` | boolean | `false` | Tries the default dump before a MySQL snapshot, validates the source identity and GTID, and falls back to MySQL if the dump cannot be loaded. With replication enabled, requires `replication.start_from: "snapshot"` |
+| `interval_sec` | integer | `0` | Seconds between automatic dumps, `0`–`86400`; `0` disables them. The example uses 7200 (two hours) |
+| `retain` | integer | `3` | Number of automatic dumps kept, `1`–`100`; older automatic dumps in `dir` are deleted, manual dumps are not |
+| `restore_memory_budget_mb` | integer | `4096` | Bounds the total staged data during a V2 restore, `1`–`1048576` |
+| `restore_max_section_mb` | integer | `2048` | Bounds one encoded V2 section, `1`–`1048576` |
+
+<DocDiagram name="persistence-cycle" alt="The in-memory index and current GTID position are dumped periodically to a snapshot file on disk, and recovery loads that dump then replays the binlog from the saved GTID." />
+
+`DUMP SAVE` rejects documents that exceed the restore limits instead of writing a dump that cannot be loaded. Every configured table must have completed its initial load before `DUMP SAVE`, otherwise it returns error 6029. In a MySQL-enabled build with a binlog reader, a GTID position is also required, and a missing position returns 6029.
+
+::: warning Put the dump directory on persistent storage
+Under Docker or Kubernetes, point `dump.dir` at a persistent volume. Writing dumps to the container's ephemeral filesystem loses them when the container is recreated.
+:::
 
 ## API Server
 
@@ -452,23 +594,52 @@ api:
   admin_token: "replace-with-a-high-entropy-secret"
 ```
 
-TCP and HTTP bind to loopback by default. Notes on individual settings:
+`api.tcp` keys:
 
-| Setting | Behavior |
-|---------|----------|
-| `tcp.worker_threads` | `0` selects the automatic worker count |
-| `tcp.idle_timeout_sec` | `0` disables TCP idle reaping |
-| `tcp.max_pending_frames` | Caps completed requests waiting for a worker |
-| `tcp.max_pending_frame_bytes` | Per-connection byte budget for pending frames; defaults to 4 MiB |
-| `max_query_length` | Counts Unicode characters; defaults to 128, and `0` removes the limit |
-| `default_limit` | Default result count; defaults to 100 |
-| `http.max_connections` | Caps admitted HTTP connections, including sockets waiting for workers |
-| `http.cors_allow_origin` | With CORS enabled, the single origin value to return; it is not a list |
-| `http.trusted_proxies` | Numeric IP addresses of reverse proxies whose `X-Forwarded-For` value may set the client identity for ACLs and rate limiting; leave empty unless requests arrive through those proxies |
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `bind` | string | `127.0.0.1` | Listen address: an IP literal or hostname |
+| `port` | integer | `11016` | Listen port, `1`–`65535` |
+| `max_connections` | integer | `10000` | Concurrent connections, `1`–`1000000` |
+| `worker_threads` | integer | `0` | Worker threads, `0`–`16384`; `0` selects the count automatically |
+| `recv_timeout_sec` | integer | `60` | Deadline for a connection's first request, `0`–`86400`; `0` disables it |
+| `idle_timeout_sec` | integer | `300` | Idle connections are closed after this many seconds, `0`–`86400`; `0` disables idle reaping |
+| `reaper_interval_sec` | integer | `5` | Interval between idle-connection checks, `1`–`3600` |
+| `thread_pool_queue_size` | integer | `1000` | Tasks queued for workers, `0`–`1000000`; `0` means unbounded |
+| `max_write_queue_bytes` | integer | `16777216` (16 MiB) | Unsent response bytes per connection, `4096`–`1073741824` |
+| `max_total_buffered_bytes` | integer | `268435456` (256 MiB) | Read and write buffer budget shared by all connections, `1048576`–`68719476736` |
+| `max_pending_frames` | integer | `1024` | Completed requests per connection waiting for a worker, `4`–`1000000` |
+| `max_pending_frame_bytes` | integer | `4194304` (4 MiB) | Per-connection byte budget for pending requests, `4096`–`1073741824` |
+| `keepalive.enabled` | boolean | `true` | Enables TCP keepalive |
+| `keepalive.idle_sec` | integer | `60` | Idle seconds before the first probe, `1`–`86400` |
+| `keepalive.interval_sec` | integer | `20` | Seconds between probes, `1`–`3600` |
+| `keepalive.probe_count` | integer | `3` | Unanswered probes before the connection is dropped, `1`–`32` |
 
-Reads pause at 75% of either pending-frame limit and resume after the queue drains.
+Reads on a connection pause at 75% of either pending-request limit and resume when the queue falls to 50%.
 
-`api.default_limit` and `api.max_query_length` can be changed at runtime with `SET`. Network binds, the HTTP body limit, and most connection settings require a restart.
+`api.http` keys:
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `enable` | boolean | `false` | Starts the HTTP listener |
+| `bind` | string | `127.0.0.1` | Listen address: an IP literal or hostname |
+| `port` | integer | `8080` | Listen port, `1`–`65535` |
+| `max_connections` | integer | `10000` | Admitted HTTP connections, including sockets waiting for workers, `1`–`1000000` |
+| `trusted_proxies` | string[] | `[]` | Numeric IP addresses of reverse proxies whose `X-Forwarded-For` value may set the client identity for ACLs and rate limiting; leave empty unless requests arrive through those proxies |
+| `enable_cors` | boolean | `false` | Enables CORS responses |
+| `cors_allow_origin` | string | `""` | The single origin value returned with CORS enabled; it is not a list. Required when `enable` and `enable_cors` are both `true` |
+| `max_body_bytes` | integer | `16777216` (16 MiB) | Request body limit, `0`–`1073741824`; `0` removes the limit |
+| `read_timeout_sec` | integer | `5` | Read timeout, `1`–`3600` |
+| `write_timeout_sec` | integer | `5` | Write timeout, `1`–`3600` |
+
+Top-level `api` keys:
+
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `default_limit` | integer | `100` | Result count when a query has no `LIMIT`, `5`–`1000`. Mutable with `SET` |
+| `max_query_length` | integer | `128` | Query length limit in Unicode characters, `0`–`4096`; `0` removes the limit. Mutable with `SET` |
+| `admin_token` | string | `""` | Shared secret for administrative commands; see [Administrative authentication](#administrative-authentication) |
+| `unix_socket.path` | string | `""` | Unix socket path; empty disables it. A configured socket replaces the TCP listener |
 
 To use a Unix socket, set `api.unix_socket.path` and connect with `mygram-cli -s /path/to/mygramdb.sock`. On startup, MygramDB removes an existing socket only when a connection probe confirms it is stale. It refuses to replace a regular file, an active socket, or a path whose status is uncertain, with error 6015.
 
@@ -507,22 +678,37 @@ api:
     max_clients: 10000
 ```
 
-TCP and HTTP share one rate limiter and one per-client token bucket, so a client cannot double its quota by spreading requests across protocols. Deployments that relied on the former per-protocol burst should raise `capacity` and `refill_rate` to preserve that aggregate rate.
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `enable` | boolean | `false` | Turns rate limiting on. Mutable with `SET` |
+| `capacity` | integer | `100` | Maximum burst in requests per client, `1`–`10000`. Mutable with `SET` |
+| `refill_rate` | integer | `10` | Tokens added per client per second, `1`–`1000`. Mutable with `SET` |
+| `max_clients` | integer | `10000` | Tracked client buckets, `10`–`100000`; it does not limit admitted clients |
 
-`capacity` is the maximum burst in requests; `refill_rate` adds tokens per client per second. Both default to `100` and `10` respectively. `enable`, `capacity`, and `refill_rate` can be changed at runtime with `SET`; `max_clients` is startup-only and limits tracked client buckets, not admitted clients.
+TCP and HTTP share one rate limiter and one per-client token bucket, so a client cannot double its quota by spreading requests across protocols. Size `capacity` and `refill_rate` for a client's combined TCP and HTTP traffic.
 
-## Relevance Scoring (BM25)
+## Network Security
 
 ```yaml
-bm25:
-  enable: false
-  k1: 1.2
-  b: 0.75
+network:
+  allow_cidrs:
+    - "127.0.0.1/32"
+    - "10.0.0.0/8"
 ```
 
-BM25 is off by default. `SORT _score` fails with `SORT _score requires BM25 to be enabled in configuration` until `enable` is `true`; normal startup stores the normalized text it needs regardless of `memory.verify_text`.
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `allow_cidrs` | string[] | `[]` | IPv4 and IPv6 CIDRs allowed to connect; an empty or omitted list denies every connection |
 
-`k1` controls term-frequency saturation (higher values let repeated terms keep raising the score). `b` controls document-length normalization between `0.0` (off) and `1.0` (full).
+Add only the application server and operator networks that need access. MygramDB has no native TLS, so terminate TLS at a reverse proxy or load balancer when needed. Administrative commands use `api.admin_token`; ordinary search endpoints remain protected by the bind address and CIDR allowlist. The allowlist also applies to the health endpoints, so a probe running on the same host needs `127.0.0.1/32` (and `::1/128` when `localhost` resolves over IPv6).
+
+IPv4-mapped IPv6 CIDRs with prefixes shorter than `/96` are rejected because they do not map to a valid IPv4 range. Prefixes from `/96` through `/128` are folded into the corresponding IPv4 range.
+
+Either `0.0.0.0/0` or `::/0` allows connections from every IPv4 and IPv6 address. Either is rejected when paired with a non-loopback TCP or enabled HTTP listener.
+
+::: danger Never expose it directly to a public network
+Do not publish MygramDB directly to the internet. A configuration with `0.0.0.0/0` or `::/0` in `allow_cidrs` and a non-loopback TCP or enabled HTTP bind is rejected at startup. Use a restrictive CIDR list, or keep the listener on loopback behind a reverse proxy.
+:::
 
 ## Query Cache
 
@@ -541,83 +727,41 @@ cache:
     max_queue_size: 100000
 ```
 
-`max_memory_mb` is a shared budget for cached results, cache containers, indexes, invalidation metadata, and the deferred invalidation queue. Startup rejects values outside these ranges:
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `enabled` | boolean | `true` | Turns the cache on. Mutable with `SET` |
+| `max_memory_mb` | integer | `32` | Shared budget for cached results, cache containers, indexes, invalidation metadata, and the deferred invalidation queue, `1`–`1048576`; with the cache enabled, also at most 50% of detected physical memory |
+| `min_query_cost_ms` | number | `10.0` | Only queries slower than this are cached; `0.0` or more, and finite when set at runtime. Mutable with `SET` |
+| `ttl_seconds` | integer | `3600` | Entry lifetime, `0`–`2147483647`; `0` disables expiry. Mutable with `SET` |
+| `invalidation_strategy` | string | `ngram` | `ngram` or `table`; see below |
+| `compression_enabled` | boolean | `true` | Compresses cached results |
+| `eviction_batch_size` | integer | `10` | Minimum entries evicted per capacity pass, `1`–`2147483647` |
+| `invalidation.batch_size` | integer | `1000` | Queued entries that trigger an invalidation pass, `1`–`2147483647` |
+| `invalidation.max_delay_ms` | integer | `100` | Longest wait before queued invalidations are processed, `0`–`2147483647` |
+| `invalidation.max_queue_size` | integer | `100000` | Pending invalidations before backpressure, `1` or more |
 
-| Setting | Accepted range |
-|---------|----------------|
-| `max_memory_mb` | `1` through `1048576`; when the cache is enabled, also at most 50% of detected physical memory |
-| `ttl_seconds` | `0` through `2147483647`; `0` disables expiry |
-| `eviction_batch_size` | `1` through `2147483647` |
-| `invalidation.batch_size` | `1` through `2147483647` |
-| `invalidation.max_delay_ms` | `0` through `2147483647` |
-| `invalidation.max_queue_size` | `1` or more |
+If physical memory cannot be detected, the 50% check is skipped with a warning.
 
-If physical memory cannot be detected, the 50% check is skipped with a warning. `min_query_cost_ms` must be finite when changed at runtime.
+Caching only slow queries keeps cheap lookups from evicting useful entries. `invalidation_strategy: "ngram"` invalidates just the entries whose terms overlap a changed row; `"table"` drops every entry for the table, which is cheaper to compute but far more destructive.
 
-Only queries slower than `min_query_cost_ms` are cached, so cheap lookups do not evict useful entries. `invalidation_strategy: "ngram"` invalidates just the entries whose terms overlap a changed row; `"table"` drops every entry for the table, which is cheaper to compute but far more destructive.
+See [Operations Guide](/docs/operations) for the `CACHE STATS` / `CACHE CLEAR` commands.
 
-`cache.enabled`, `cache.min_query_cost_ms`, and `cache.ttl_seconds` can be changed at runtime with `SET`. `max_memory_mb` and the other startup-only cache limits require a restart. See [Operations Guide](/docs/operations) for the `CACHE STATS` / `CACHE CLEAR` commands.
-
-## Index Build
-
-```yaml
-build:
-  mode: "select_snapshot"
-  batch_size: 5000
-```
-
-`batch_size` is the number of rows fetched per round during the initial load started by `SYNC`. `mode` currently accepts only `select_snapshot`.
-
-::: warning Reserved build keys
-`parallelism` and `throttle_ms` are validated but not yet enforced; the initial load is single-threaded and unthrottled.
-:::
-
-## Persistence
+## Relevance Scoring (BM25)
 
 ```yaml
-dump:
-  dir: "/var/lib/mygramdb/dumps"
-  default_filename: "mygramdb.dmp"
-  load_on_startup: false
-  interval_sec: 7200
-  retain: 3
-  restore_memory_budget_mb: 4096
-  restore_max_section_mb: 2048
+bm25:
+  enable: false
+  k1: 1.2
+  b: 0.75
 ```
 
-| Key | Behavior |
-|-----|----------|
-| `interval_sec` | Seconds between automatic dumps. The default `0` disables them; the example uses 7200 (two hours) |
-| `retain` | Controls automatic dump rotation |
-| `default_filename` | File used by `DUMP SAVE` when no path is given; `DUMP SAVE .` is refused |
-| `restore_memory_budget_mb` | Bounds the total staged data during a V2 restore |
-| `restore_max_section_mb` | Bounds one encoded V2 section |
-| `load_on_startup` | Tries the default dump before a MySQL snapshot, validates the source identity and GTID, and falls back to MySQL if the dump cannot be loaded. With replication enabled, requires `replication.start_from: "snapshot"` |
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `enable` | boolean | `false` | Enables BM25 scoring and `SORT _score` |
+| `k1` | number | `1.2` | Term-frequency saturation, `0.0` or more; higher values let repeated terms keep raising the score |
+| `b` | number | `0.75` | Document-length normalization, from `0.0` (off) to `1.0` (full) |
 
-`DUMP SAVE` rejects documents that exceed the restore limits instead of writing a dump that cannot be loaded. Every configured table must have completed its initial load before `DUMP SAVE`, otherwise it returns error 6029. In a MySQL-enabled build with a binlog reader, a GTID position is also required, and a missing position returns 6029.
-
-::: warning Put the dump directory on persistent storage
-Under Docker or Kubernetes, point `dump.dir` at a persistent volume. Writing dumps to the container's ephemeral filesystem loses them when the container is recreated.
-:::
-
-## Network Security
-
-```yaml
-network:
-  allow_cidrs:
-    - "127.0.0.1/32"
-    - "10.0.0.0/8"
-```
-
-If `allow_cidrs` is empty or omitted, connections are denied. Add only the application server and operator networks that need access. MygramDB has no native TLS, so terminate TLS at a reverse proxy or load balancer when needed. Administrative commands use `api.admin_token`; ordinary search endpoints remain protected by the bind address and CIDR allowlist. The allowlist also applies to the health endpoints, so a probe running on the same host needs `127.0.0.1/32` (and `::1/128` when `localhost` resolves over IPv6).
-
-IPv4-mapped IPv6 CIDRs with prefixes shorter than `/96` are rejected because they do not map to a valid IPv4 range. Prefixes from `/96` through `/128` are folded into the corresponding IPv4 range.
-
-Either `0.0.0.0/0` or `::/0` allows connections from every IPv4 and IPv6 address. Either is rejected when paired with a non-loopback TCP or enabled HTTP listener.
-
-::: danger Never expose it directly to a public network
-Do not publish MygramDB directly to the internet. A configuration with `0.0.0.0/0` or `::/0` in `allow_cidrs` and a non-loopback TCP or enabled HTTP bind is rejected at startup. Use a restrictive CIDR list, or keep the listener on loopback behind a reverse proxy.
-:::
+`SORT _score` fails with `SORT _score requires BM25 to be enabled in configuration` until `enable` is `true`; normal startup stores the normalized text it needs regardless of `memory.verify_text`.
 
 ## Logging
 
@@ -628,7 +772,31 @@ logging:
   file: ""
 ```
 
-`file: ""` logs to stdout, which is the recommended mode for Docker and systemd.
+| Key | Type | Default | Meaning |
+|-----|------|---------|---------|
+| `level` | string | `info` | `debug`, `info`, `warn`, or `error`. Mutable with `SET` |
+| `format` | string | `json` | `json` or `text`. Mutable with `SET` |
+| `file` | string | `""` | Log file path; empty logs to stdout, the recommended mode for Docker and systemd. A log file rotates at 100 MiB and keeps 5 rotated files |
+
+## Runtime Variables
+
+Use MySQL-style commands over the TCP protocol:
+
+```sql
+SHOW VARIABLES
+SHOW VARIABLES LIKE 'cache%'
+SET logging.level = 'debug'
+SET cache.enabled = false
+SET api.default_limit = 200
+```
+
+The mutable keys are `api.default_limit`, `api.max_query_length`, `api.rate_limiting.enable`, `api.rate_limiting.capacity`, `api.rate_limiting.refill_rate`, `cache.enabled`, `cache.min_query_cost_ms`, `cache.ttl_seconds`, `logging.level`, and `logging.format`; `SHOW VARIABLES` marks them mutable. Every other key requires a restart. If MygramDB was started with `--schema`, that schema's constraints also apply to `SET`. A failed `SET` returns one of these errors:
+
+| Error | Cause |
+|-------|-------|
+| 1004 | The value is outside the key's range or violates the `--schema` constraints |
+| 1008 | Unknown variable |
+| 1009 | Startup-only variable |
 
 ## Command-Line Options
 
@@ -667,24 +835,24 @@ With `-d`, the launcher exits 0 once it hands off to the daemon; a later daemon 
 
 Status 78 means the same start will fail again. The systemd units shipped in the packages and in `support/systemd` set `RestartPreventExitStatus=78` next to `Restart=on-failure`, so a configuration error stops the service instead of looping. A hand-written unit that uses `Restart=on-failure` should add the same line. After fixing the cause, start the service again.
 
-## Runtime Variables
+## Configuration Validation
 
-Use MySQL-style commands over the TCP protocol:
+Every load checks the file against the built-in schema and then the rules that span several keys, such as the `start_from` and `admin_token` requirements above. Any failure stops startup with status 78. Three commands run these checks without serving traffic:
 
-```sql
-SHOW VARIABLES
-SHOW VARIABLES LIKE 'cache%'
-SET logging.level = 'debug'
-SET cache.enabled = false
-SET api.default_limit = 200
-```
+| Command | Checks | Connects to MySQL |
+|---------|--------|-------------------|
+| `mygramdb -t -c <file>` | The configuration, plus the TLS files (when `ssl_enable` is `true`) and enabled synonym files it references | No |
+| `mygramdb --check-source -c <file>` | Everything `-t` checks, then the startup source and table requirements | Once |
+| [`CONFIG VERIFY <filepath>`](/docs/admin-commands#config-verify-filepath) over TCP | A candidate file placed next to the active configuration | No |
 
-Only variables marked mutable by `SHOW VARIABLES` can be changed at runtime. If MygramDB was started with `--schema`, that schema's constraints also apply to `SET`. A failed `SET` returns one of these errors:
+`CONFIG VERIFY` does not apply environment overrides, so it inspects the file as written. A configuration that supplies `mysql.user` only through `MYGRAM_MYSQL_USER` starts normally but fails `CONFIG VERIFY`.
 
-| Error | Cause |
-|-------|-------|
-| 1004 | The value violates the `--schema` constraints |
-| 1008 | Unknown variable |
-| 1009 | Startup-only variable |
+Path keys (`mysql.ssl_ca`, `mysql.ssl_cert`, `mysql.ssl_key`, `dump.dir`, `logging.file`, `api.unix_socket.path`, and `tables[].synonyms.file`) reject a `..` component and NUL bytes.
 
-The MySQL connection identity, tables, `memory.verify_text`, the dump directory, network ACLs, and listener binds require a restart.
+These conditions log a warning and startup continues:
+
+| Condition | Log event | Effect |
+|-----------|-----------|--------|
+| `network.allow_cidrs` is empty or omitted | `network_acl_empty` | Every connection is denied, health probes included |
+| Physical memory cannot be detected | `config_warning` with reason `system_memory_info_unavailable` | The 50% check on `cache.max_memory_mb` is skipped |
+| `dump.load_on_startup: true` and the dump cannot be read or fails its integrity or identity check | `startup_dump_load_failed` with `action: fallback_to_mysql_snapshot` | Uninitialized tables load from MySQL in the background |
