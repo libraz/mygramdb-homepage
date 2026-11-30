@@ -1,0 +1,290 @@
+{
+  "run": {
+    "mygramdbVersion": "1.14.0",
+    "mysqlVersion": "8.4.13",
+    "datasetRows": 1100000,
+    "datasetEnglishRows": 1000000,
+    "datasetJapaneseRows": 100000,
+    "datasetDescription": "1M English and 100K Japanese Wikipedia articles",
+    "averageCharacters": 666,
+    "verifyText": "all",
+    "queryCache": "disabled",
+    "iterations": 200,
+    "warmup": 5,
+    "concurrencyLevels": [
+      1,
+      2,
+      4,
+      8
+    ],
+    "concurrentQuery": "algorithm",
+    "concurrentDurationSeconds": 10,
+    "host": "Apple M5 Max",
+    "hostCores": 18,
+    "hostMemoryGiB": 128,
+    "docker": "29.7.2",
+    "dockerMemoryGiB": 32,
+    "containerMemoryGiB": 31.29,
+    "verifyOffMethod": "Same stack and MySQL volume; only the MygramDB container was recreated with MEMORY_VERIFY_TEXT=off through a Compose override, rebuilt its index from the snapshot, and was measured after readiness with the same benchmark.py flags."
+  },
+  "baseline": {
+    "innodbBufferPoolGiB": 8,
+    "tableDataMb": 920,
+    "tableIndexMb": 124,
+    "ftsAuxMb": 1881,
+    "ngramTokenSize": 2,
+    "bufferPoolHitRatioPct": 99.9996,
+    "diskReadsDuringRun": 2700
+  },
+  "search": [
+    {
+      "label": "Multi-word",
+      "query": "quantum physics",
+      "matches": 104,
+      "mysql": {
+        "p50Ms": 653.19,
+        "p95Ms": 701.88,
+        "p99Ms": 747.41,
+        "stdevMs": 22.99
+      },
+      "mygramdb": {
+        "p50Ms": 1.9,
+        "p95Ms": 2.3,
+        "p99Ms": 3.31,
+        "stdevMs": 0.29
+      },
+      "speedup": 343
+    },
+    {
+      "label": "Medium frequency",
+      "query": "quantum",
+      "matches": 1961,
+      "mysql": {
+        "p50Ms": 510.71,
+        "p95Ms": 540.49,
+        "p99Ms": 556.07,
+        "stdevMs": 14.95
+      },
+      "mygramdb": {
+        "p50Ms": 28.19,
+        "p95Ms": 30.97,
+        "p99Ms": 31.48,
+        "stdevMs": 1.46
+      },
+      "speedup": 18.1
+    },
+    {
+      "label": "Low frequency",
+      "query": "algorithm",
+      "matches": 2498,
+      "mysql": {
+        "p50Ms": 285.6,
+        "p95Ms": 294.33,
+        "p99Ms": 304.77,
+        "stdevMs": 4.63
+      },
+      "mygramdb": {
+        "p50Ms": 4.32,
+        "p95Ms": 5.1,
+        "p99Ms": 5.37,
+        "stdevMs": 0.4
+      },
+      "speedup": 66.2
+    },
+    {
+      "label": "Rare term",
+      "query": "fibonacci",
+      "matches": 84,
+      "mysql": {
+        "p50Ms": 325.02,
+        "p95Ms": 342.17,
+        "p99Ms": 368.66,
+        "stdevMs": 10.25
+      },
+      "mygramdb": {
+        "p50Ms": 33.2,
+        "p95Ms": 38.48,
+        "p99Ms": 40.95,
+        "stdevMs": 3.03
+      },
+      "speedup": 9.8
+    }
+  ],
+  "cjkSearch": [
+    {
+      "label": "JA high-freq",
+      "query": "日本",
+      "matches": 32282,
+      "mysql": {
+        "p50Ms": 66.21,
+        "p95Ms": 70.6,
+        "p99Ms": 75.11,
+        "stdevMs": 3.02
+      },
+      "mygramdb": {
+        "p50Ms": 12.54,
+        "p95Ms": 14.66,
+        "p99Ms": 15.45,
+        "stdevMs": 1.61
+      },
+      "speedup": 5.3
+    },
+    {
+      "label": "JA medium-freq",
+      "query": "東京",
+      "matches": 6989,
+      "mysql": {
+        "p50Ms": 14.55,
+        "p95Ms": 18.37,
+        "p99Ms": 18.95,
+        "stdevMs": 2.22
+      },
+      "mygramdb": {
+        "p50Ms": 2.09,
+        "p95Ms": 2.88,
+        "p99Ms": 3.56,
+        "stdevMs": 0.31
+      },
+      "speedup": 7
+    },
+    {
+      "label": "JA low-freq",
+      "query": "科学",
+      "matches": 1551,
+      "mysql": {
+        "p50Ms": 3.17,
+        "p95Ms": 4.47,
+        "p99Ms": 5.23,
+        "stdevMs": 0.52
+      },
+      "mygramdb": {
+        "p50Ms": 1.47,
+        "p95Ms": 2.15,
+        "p99Ms": 2.5,
+        "stdevMs": 0.26
+      },
+      "speedup": 2.2
+    }
+  ],
+  "count": [
+    {
+      "label": "Medium frequency",
+      "query": "quantum",
+      "count": 1961,
+      "mysql": {
+        "p50Ms": 482.72,
+        "p95Ms": 554.72,
+        "p99Ms": 615.3,
+        "stdevMs": 42.11
+      },
+      "mygramdb": {
+        "p50Ms": 32.42,
+        "p95Ms": 42.64,
+        "p99Ms": 46.28,
+        "stdevMs": 4.72
+      },
+      "speedup": 14.9
+    },
+    {
+      "label": "Low frequency",
+      "query": "algorithm",
+      "count": 2498,
+      "mysql": {
+        "p50Ms": 272.06,
+        "p95Ms": 403.1,
+        "p99Ms": 483.28,
+        "stdevMs": 57.08
+      },
+      "mygramdb": {
+        "p50Ms": 5.37,
+        "p95Ms": 6.15,
+        "p99Ms": 6.4,
+        "stdevMs": 0.53
+      },
+      "speedup": 50.6
+    }
+  ],
+  "consistency": [
+    {
+      "label": "EN medium",
+      "query": "quantum",
+      "mysqlCount": 1961,
+      "mygramdbCount": 1961,
+      "diff": 0,
+      "mygramdbUnverifiedCount": 62690
+    },
+    {
+      "label": "EN rare",
+      "query": "algorithm",
+      "mysqlCount": 2498,
+      "mygramdbCount": 2498,
+      "diff": 0,
+      "mygramdbUnverifiedCount": 3611
+    },
+    {
+      "label": "JA common",
+      "query": "日本",
+      "mysqlCount": 32282,
+      "mygramdbCount": 32282,
+      "diff": 0,
+      "mygramdbUnverifiedCount": 36128
+    },
+    {
+      "label": "JA rare",
+      "query": "科学",
+      "mysqlCount": 1551,
+      "mygramdbCount": 1551,
+      "diff": 0,
+      "mygramdbUnverifiedCount": 4169
+    }
+  ],
+  "concurrent": [
+    {
+      "connections": 1,
+      "mysqlQps": 3.5,
+      "mygramdbQps": 254.3,
+      "mysqlP50Ms": 281.91,
+      "mysqlP99Ms": 308.91,
+      "mygramdbP50Ms": 3.81,
+      "mygramdbP99Ms": 5.46
+    },
+    {
+      "connections": 2,
+      "mysqlQps": 6.1,
+      "mygramdbQps": 446.9,
+      "mysqlP50Ms": 301.49,
+      "mysqlP99Ms": 653.62,
+      "mygramdbP50Ms": 4.38,
+      "mygramdbP99Ms": 5.78
+    },
+    {
+      "connections": 4,
+      "mysqlQps": 10,
+      "mygramdbQps": 627.9,
+      "mysqlP50Ms": 399.31,
+      "mysqlP99Ms": 440.74,
+      "mygramdbP50Ms": 6.59,
+      "mygramdbP99Ms": 8.42
+    },
+    {
+      "connections": 8,
+      "mysqlQps": 12,
+      "mygramdbQps": 1038.1,
+      "mysqlP50Ms": 606.75,
+      "mysqlP99Ms": 809.01,
+      "mygramdbP50Ms": 7.68,
+      "mygramdbP99Ms": 11.49
+    }
+  ],
+  "memory": {
+    "indexMb": 191,
+    "documentsGb": 1.78,
+    "processRssGb": 2.15,
+    "perMillionDocumentsGb": 2
+  },
+  "summary": {
+    "medianSpeedup": 14.9,
+    "bestSpeedup": 343,
+    "worstSpeedup": 2.2
+  }
+}
