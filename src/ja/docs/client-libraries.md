@@ -61,14 +61,29 @@ v1.11 と v1.12 のサーバーには、`mygramdb-client` 1.7.0（Node.js）、`
 - Web 構文の変換関数は、単独の `or` を `OR` として扱います。`order` のようなリテラル語やアポストロフィを含む語は引用符で囲み、グループ内のマイナスは `NOT` に変換します。フレーズと OR グループは 1 回だけ出力されるので、結果はそのまま Raw 検索メソッドに渡してください。
 - 変換関数は、サーバーと同じ規則で式をグループ化します。暗黙の AND は `OR` より強く結合するので、`a OR b c` は括弧付きの形と同じ `(a OR b c)` に変換されます。否定したグループはグループ全体を除外し、`x +(a -(b OR c))` は `x AND (a NOT (b OR c))` になります。`OR-tools` のように `OR` で始まるだけの語は検索語のままです。括弧の外の `OR` の直前や直後に `+` / `-` を付けた式（`+a OR b`）は、オペランド不足としてエラーになります。
 - 検索レスポンスには、現在のページの結果と、`limit` / `offset` 適用前のマッチ総数が含まれます。
-- FACET もページ分割されます。各値の `count` はその値を持つドキュメント数で、`totalCount` / `total_count` / `TotalCount` はページ分割前の異なる値の総数です。件数が同じ値は、ページをまたいでも順序が変わりません。
+- FACET もページ分割されます。各値の `count` はその値を持つドキュメント数で、FACET の総数はページ分割前の異なる値の総数です。件数が同じ値は、ページをまたいでも順序が変わりません。
 - BM25 関連度ソート、ハイライト、あいまい検索、FACET は、サーバー側のテーブル設定にも依存します。
 - ランタイム変数と `SYNC` は TCP コマンドで、クライアントライブラリから呼び出せます。
+
+### クライアントごとの名前
+
+3 つのクライアントは、同じ機能を言語ごとの名前で提供します。
+
+| | Node.js | Python | Go |
+|---|---------|--------|----|
+| 呼び出し方式 | 非同期（`await`） | `asyncio` | ブロッキング呼び出し。`...Context` 付きメソッドは `context.Context` を取る |
+| 単純検索 | `search()` | `search()` | `Search()` |
+| Raw Boolean 検索 | `searchRaw()` | `search_raw()` | `SearchRaw()` |
+| 総数（検索、FACET） | `totalCount` | `total_count` | `TotalCount` |
+| match-all モード | `queryMode: 'matchAll'` | `QueryMode.MATCH_ALL` | `QueryMatchAll` |
+| 管理トークンの設定項目 | `adminToken` | `admin_token` | `AdminToken` |
+| `INFO` の readiness reason | `readinessReason` | `readiness_reason` | `ServerInfo.ReadinessReason` |
+| 解析済み検索式のグループ印 | `requiredIsGroup`、`excludedIsGroup` | `required_is_group`、`excluded_is_group` | `RequiredIsGroup`、`ExcludedIsGroup` |
 
 ::: warning 管理系コマンドには認証が必要です
 `CONFIG`、`SET` / `SHOW VARIABLES`、`DUMP`、`REPLICATION`、`SYNC`、`OPTIMIZE`、`DEBUG`、`CACHE` に認証が必要なのは、サーバーの `api.admin_token` が空でない場合だけです。`search`、`count`、`get`、`facet`、`INFO` は認証なしで使えます。ただし `api.admin_token` を設定している場合、`INFO` は接続が `AUTH` を完了するまでレプリケーションのセクションを省略します。
 
-クライアントが新しい接続ごとに `AUTH` を送るようにするには、`adminToken`（Node.js）、`admin_token`（Python）、`AdminToken`（Go）を設定します。自動再接続のときも `AUTH` を送ります。`sendCommand()` や `send_command()` で手動送信した `AUTH` はその接続にだけ有効です。再接続後も管理操作を続けたい場合は、SDK の設定項目を使ってください。
+クライアントが新しい接続ごとに `AUTH` を送るようにするには、[クライアントごとの名前](#%E3%82%AF%E3%83%A9%E3%82%A4%E3%82%A2%E3%83%B3%E3%83%88%E3%81%93%E3%82%99%E3%81%A8%E3%81%AE%E5%90%8D%E5%89%8D)に挙げた管理トークンの設定項目を指定します。自動再接続のときも `AUTH` を送ります。`sendCommand()` や `send_command()` で手動送信した `AUTH` はその接続にだけ有効です。再接続後も管理操作を続けたい場合は、SDK の設定項目を使ってください。
 :::
 
 ## インストール
@@ -324,17 +339,21 @@ fmt.Println(unpublished.Count)
 
 match-all モードではクエリを空文字列にする必要があり、`AND` 条件は引き続き検索語として扱われます。このモードでは検索語が必要なハイライト、あいまい検索、`_score` によるソートを、クライアントが送信前に拒否します。match-all モード以外でも、空または Unicode の空白だけのクエリは拒否されます。v1.14.0 のサーバーはそのようなクエリに全行を返すためです。
 
-サーバーが ready でない理由は、`INFO` の readiness reason（v1.13.0 以降）で確認できます。同じリリースで、`readinessReason`（Node.js）、`readiness_reason`（Python）、`ServerInfo.ReadinessReason`（Go）として取得できます。
+サーバーが ready でない理由は、`INFO` の readiness reason（v1.13.0 以降）で確認できます。同じリリースで、サーバー情報の結果から取得できます（[クライアントごとの名前](#%E3%82%AF%E3%83%A9%E3%82%A4%E3%82%A2%E3%83%B3%E3%83%88%E3%81%93%E3%82%99%E3%81%A8%E3%81%AE%E5%90%8D%E5%89%8D)を参照）。
 
 Node.js 1.8.0 では、`query` を指定した `facet()` も修正されています。これまではサーバーに存在しない `QUERY` キーワードを送信していました。
 
 ## 高度な検索と管理操作
 
-以下の例では、BM25 ソート、HIGHLIGHT、FACET、ランタイム変数、`SYNC` を扱います。Node.js と Go の例では FUZZY も扱い、Python の例ではすべてを 1 つのプログラムにまとめています。
+以下の例では、BM25 ソート、HIGHLIGHT、FACET、ランタイム変数、`SYNC` を扱います。
 
-### Node.js / TypeScript
+### ソート・ハイライト・あいまい検索・FACET
 
-```ts
+`_score` でソートすると BM25 の関連度順になります。ハイライトのオプションを渡すとスニペットが返り、FACET メソッドはカラムの値ごとにドキュメント数を数えます。Node.js と Go のタブでは FUZZY も扱います。Python のタブではハイライトと FACET を扱います。
+
+::: code-group
+
+```ts [Node.js]
 const ranked = await client.search('articles', 'machine learning', {
   sortColumn: '_score',
   sortDesc: true,
@@ -365,31 +384,8 @@ const facets = await client.facet('articles', 'category', {
 })
 ```
 
-```ts
-const adminToken = process.env.MYGRAM_API_ADMIN_TOKEN
-const adminClient = createMygramClient({
-  host: 'localhost',
-  port: 11016,
-  ...(adminToken ? { adminToken } : {})
-})
-await adminClient.connect()
-
-await adminClient.setVariable('logging.level', 'info')
-console.log(await adminClient.showVariables('logging%'))
-
-await adminClient.sync('app_db.articles')
-console.log(await adminClient.syncStatus())
-await adminClient.syncStop('app_db.articles')
-adminClient.disconnect()
-```
-
-サーバーに `api.admin_token` を設定した場合は、`MYGRAM_API_ADMIN_TOKEN` に同じ値を設定してください。クライアントは `connect()` の際と再接続時に認証します。
-
-### Python
-
-```python
+```python [Python]
 import asyncio
-import os
 from mygramdb_client import ClientConfig, FacetOptions, MygramClient, SearchOptions
 
 async def main():
@@ -406,21 +402,10 @@ async def main():
             FacetOptions(query='machine learning', filters={'status': '1'}, limit=10),
         )
 
-        await client.set_variable('logging.level', 'info')
-        print(await client.show_variables('logging%'))
-
-        await client.sync('app_db.articles')
-        print(await client.sync_status())
-        await client.sync_stop('app_db.articles')
-
 asyncio.run(main())
 ```
 
-サーバーに `api.admin_token` を設定した場合は、`MYGRAM_API_ADMIN_TOKEN` に同じ値を設定してください。`ClientConfig` に指定すると、クライアントは接続時と自動再接続時に認証します。
-
-### Go
-
-```go
+```go [Go]
 ranked, _ := client.Search("articles", "machine learning", mygram.SearchOptions{
 	SortColumn: "_score",
 	SortDesc:   true,
@@ -457,7 +442,55 @@ facets, _ := client.Facet("articles", "category", mygram.FacetOptions{
 fmt.Println(facets.Results)
 ```
 
-```go
+:::
+
+### ランタイム変数と SYNC
+
+ランタイム変数を設定し、パターンで取得してから、`SYNC` の開始、状態確認、停止を行います。サーバーに `api.admin_token` を設定した場合は、`MYGRAM_API_ADMIN_TOKEN` に同じ値を設定してください。各クライアントは接続時に認証し、再接続のたびにも認証します。
+
+::: code-group
+
+```ts [Node.js]
+const adminToken = process.env.MYGRAM_API_ADMIN_TOKEN
+const adminClient = createMygramClient({
+  host: 'localhost',
+  port: 11016,
+  ...(adminToken ? { adminToken } : {})
+})
+await adminClient.connect()
+
+await adminClient.setVariable('logging.level', 'info')
+console.log(await adminClient.showVariables('logging%'))
+
+await adminClient.sync('app_db.articles')
+console.log(await adminClient.syncStatus())
+await adminClient.syncStop('app_db.articles')
+adminClient.disconnect()
+```
+
+```python [Python]
+import asyncio
+import os
+from mygramdb_client import ClientConfig, MygramClient
+
+async def main():
+    config = ClientConfig(
+        host='localhost',
+        port=11016,
+        admin_token=os.environ.get('MYGRAM_API_ADMIN_TOKEN', ''),
+    )
+    async with MygramClient(config) as client:
+        await client.set_variable('logging.level', 'info')
+        print(await client.show_variables('logging%'))
+
+        await client.sync('app_db.articles')
+        print(await client.sync_status())
+        await client.sync_stop('app_db.articles')
+
+asyncio.run(main())
+```
+
+```go [Go]
 package main
 
 import (
@@ -503,7 +536,7 @@ func main() {
 }
 ```
 
-サーバーに `api.admin_token` を設定した場合は、`MYGRAM_API_ADMIN_TOKEN` に同じ値を設定してください。`ClientConfig.AdminToken` は、再接続を含む各接続で送信されます。
+:::
 
 ::: tip Go クライアントの並行利用
 Go クライアントは並行利用を想定した実装です。リクエスト単位のキャンセルやタイムアウトが必要な場合は、`SearchContext`、`SearchRawContext`、`SyncContext` などの `context.Context` 付きメソッドを使ってください。

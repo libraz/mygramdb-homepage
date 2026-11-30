@@ -58,7 +58,11 @@ sudo make install
 
 ### 基本的な使い方
 
-```cpp
+クライアントを設定して接続し、検索して結果を読み取る例です。C では同じ手順を `MygramClientConfigV2_C` とハンドル関数で行います。フィールドは[高度な検索（C API）](#%E9%AB%98%E5%BA%A6%E3%81%AA%E6%A4%9C%E7%B4%A2-c-api)を参照してください。
+
+::: code-group
+
+```cpp [C++]
 #include <mygramdb/mygramclient.h>
 #include <iostream>
 
@@ -96,6 +100,65 @@ int main() {
     return 0;
 }
 ```
+
+```c [C]
+#include <mygramdb/mygramclient_c.h>
+#include <inttypes.h>
+#include <stdio.h>
+
+int main() {
+    // クライアント設定
+    MygramClientConfigV2_C config = {
+        .struct_size = sizeof(config),
+        .version = MYGRAMCLIENT_CONFIG_V2_VERSION,
+        .host = "localhost",
+        .port = 11016,
+        .timeout_ms = 5000,
+        .recv_buffer_size = 65536,
+        .unix_socket_path = NULL,
+        .dump_save_timeout_ms = 600000,
+        .max_response_bytes = 64ULL * 1024ULL * 1024ULL,
+        .connect_timeout_ms = 1000
+    };
+
+    // クライアント作成
+    MygramClient_C* client = mygramclient_create_v2(&config);
+    if (!client) {
+        fprintf(stderr, "クライアント作成失敗\n");
+        return 1;
+    }
+
+    // 接続
+    if (mygramclient_connect(client) != 0) {
+        fprintf(stderr, "接続失敗: %s\n",
+                mygramclient_get_last_error(client));
+        mygramclient_destroy(client);
+        return 1;
+    }
+
+    // 検索
+    MygramSearchResult_C* result = NULL;
+    if (mygramclient_search(client, "app_db.articles", "hello", 100, 0, &result) == 0) {
+        printf("%" PRIu64 "件の結果を発見（%zu件表示）:\n",
+               (uint64_t)result->total_count, result->count);
+        for (size_t i = 0; i < result->count; i++) {
+            printf("  - %s\n", result->primary_keys[i]);
+        }
+        mygramclient_free_search_result(result);
+    } else {
+        fprintf(stderr, "検索失敗: %s\n",
+                mygramclient_get_last_error(client));
+    }
+
+    // クリーンアップ
+    mygramclient_disconnect(client);
+    mygramclient_destroy(client);
+
+    return 0;
+}
+```
+
+:::
 
 ### インストール済み SDK を使う
 
@@ -157,7 +220,7 @@ auto result = client.Search(
 
 ### 型付き検索オプション
 
-比較フィルタ、あいまい検索、ハイライト、ソート、ページネーションが必要な場合は `SearchOptions` を使います。`SearchRaw` はアプリケーションが意図して組み立てた Boolean 式だけに使ってください。
+比較フィルタ、あいまい検索、ハイライト、ソート、ページネーションが必要な場合は `SearchOptions` を使います。`SearchRaw` はアプリケーションが意図して組み立てた Boolean 式だけに使ってください。C では `MygramSearchOptions_C` が同じ設定を持ちます。[高度な検索（C API）](#%E9%AB%98%E5%BA%A6%E3%81%AA%E6%A4%9C%E7%B4%A2-c-api)を参照してください。
 
 ::: warning 1 接続あたりの並行性
 `MygramClient` は単一 TCP 接続上の同時コマンドを直列化するため、複数スレッドで共有しても動作は正しくなります。ただし 1 インスタンスが同時に実行できるリクエストは 1 件だけです。スループットが必要な場合は、複数のインスタンスを使ってください。
@@ -173,7 +236,60 @@ auto result = client.Search(
 レスポンスはプロトコルが完了を示すまで蓄積されます。そのため `recv_buffer_size` が小さくても、ハイライト検索、DEBUG 出力、`SHOW VARIABLES` などの複数行レスポンスは途中で切れません。
 :::
 
-```cpp
+#### SearchOptions
+
+| フィールド | 型 | デフォルト | 意味 |
+|-----------|----|-----------|------|
+| `query_mode` | `QueryMode` | `kLiteral` | クエリテキストの送り方。後述の `QueryMode` を参照 |
+| `limit` | `uint32_t` | `0` | 最大件数。`0` ならサーバーの `api.default_limit` を使用 |
+| `offset` | `uint32_t` | `0` | スキップする件数 |
+| `and_terms` | `std::vector<std::string>` | 空 | 追加の必須語 |
+| `not_terms` | `std::vector<std::string>` | 空 | 除外語 |
+| `filters` | `std::vector<FilterCondition>` | 空 | フィルタ条件 |
+| `sort_column` | `std::string` | 空 | ソートに使うカラム。空なら主キー順 |
+| `sort_desc` | `bool` | `true` | 降順でソート |
+| `fuzzy_distance` | `std::optional<uint32_t>` | 未設定 | あいまい検索の編集距離。未設定なら無効 |
+| `highlight` | `std::optional<HighlightOptions>` | 未設定 | ハイライトの設定。未設定なら無効 |
+
+#### FilterCondition
+
+| フィールド | 型 | デフォルト | 意味 |
+|-----------|----|-----------|------|
+| `key` | `std::string` | 空 | カラム名 |
+| `op` | `FilterOp` | `kEqual` | 比較演算子 |
+| `value` | `std::string` | 空 | 比較する値。`kIsNull` と `kIsNotNull` では空にする必要があり、空でない値は拒否されます |
+
+`FilterOp` の値は `kEqual`、`kNotEqual`、`kGreaterThan`、`kGreaterThanOrEqual`、`kLessThan`、`kLessThanOrEqual` に加えて、`kIsNull`（カラムに値が保存されていない）と `kIsNotNull`（カラムに値が保存されている）です。
+
+#### HighlightOptions
+
+| フィールド | 型 | デフォルト | 意味 |
+|-----------|----|-----------|------|
+| `open_tag` | `std::string` | 空 | 各マッチの前に挿入するテキスト |
+| `close_tag` | `std::string` | 空 | 各マッチの後に挿入するテキスト |
+| `snippet_length` | `uint32_t` | `0` | スニペットの長さ。`0` ならサーバーのデフォルト |
+| `max_fragments` | `uint32_t` | `0` | スニペットあたりの最大フラグメント数。`0` ならサーバーのデフォルト |
+
+#### QueryMode
+
+| 値 | 意味 |
+|----|------|
+| `kLiteral`（デフォルト） | クエリをリテラルテキストとして送ります。空または Unicode 空白だけのクエリは `kClientInvalidArgument`（7009）で拒否されます |
+| `kBoolean` | クエリを Boolean 式としてそのまま送ります。空または空白だけのクエリはリテラルモードと同じく拒否されます |
+| `kMatchAll` | 検索式を送りません。`query` は空にする必要があり、`and_terms` が検索語として働き、フィルタが行を絞り込みます。`highlight`、`fuzzy_distance`、`_score` ソートと組み合わせると、何も送信されないまま 7009 で失敗します |
+
+#### CountOptions
+
+| フィールド | 型 | デフォルト | 意味 |
+|-----------|----|-----------|------|
+| `query_mode` | `QueryMode` | `kLiteral` | `SearchOptions` と同じ |
+| `and_terms` | `std::vector<std::string>` | 空 | 追加の必須語 |
+| `not_terms` | `std::vector<std::string>` | 空 | 除外語 |
+| `filters` | `std::vector<FilterCondition>` | 空 | フィルタ条件 |
+
+::: code-group
+
+```cpp [C++]
 SearchOptions options;
 options.limit = 50;
 options.offset = 20;
@@ -190,7 +306,35 @@ if (!result) {
 }
 ```
 
-`FilterOp::kIsNull` と `FilterOp::kIsNotNull` は、カラムに値が保存されていないドキュメント、保存されているドキュメントにそれぞれマッチします。どちらも `value` は空にしてください。空でない値は拒否されます。
+```c [C]
+MygramFilter_C filters[] = {
+    {.key = "status", .op = MYGRAM_FILTER_EQ, .value = "active"},
+};
+MygramSearchOptions_C options = {0};
+options.struct_size = sizeof(options);
+options.limit = 50;
+options.offset = 20;
+options.sort_column = "created_at";
+options.filters = filters;
+options.filter_count = 1;
+options.fuzzy_distance = 1;
+options.highlight = 1;
+options.highlight_open_tag = "<strong>";
+options.highlight_close_tag = "</strong>";
+options.highlight_snippet_length = 200;
+options.highlight_max_fragments = 3;
+options.query_mode = MYGRAM_QUERY_BOOLEAN;
+
+MygramSearchResultWithHighlights_C* result = NULL;
+if (mygramclient_search_with_options(client, "app_db.articles",
+        "technology OR programming", &options, &result) == 0) {
+    mygramclient_free_search_result_with_highlights(result);
+}
+```
+
+:::
+
+カラムに値が保存されていないドキュメントを絞り込む例です。
 
 ```cpp
 SearchOptions options;
@@ -198,7 +342,7 @@ options.limit = 50;
 options.filters = {{"deleted_at", FilterOp::kIsNull, ""}};
 ```
 
-`QueryMode::kMatchAll` はテキストなしで検索します。`query` は空にする必要があり、検索式は送信されないため、`and_terms` が検索語として働き、フィルタが行を絞り込みます。`highlight`、`fuzzy_distance`、`_score` ソートと組み合わせると、何も送信されないまま `kClientInvalidArgument`（7009）で失敗します。
+match-all モードでテキストなしで検索する例です。
 
 ```cpp
 SearchOptions options;
@@ -209,8 +353,6 @@ options.filters = {{"status", FilterOp::kEqual, "active"}};
 
 auto result = client.Search("app_db.articles", "", options);
 ```
-
-リテラルモードと Boolean モードでは、空のクエリや Unicode 空白だけのクエリも同じコードで拒否されます。検索テキストのないリクエストには `kMatchAll` を使ってください。
 
 ### COUNT クエリ
 
@@ -223,15 +365,36 @@ if (result) {
 }
 ```
 
-語ベクターを受け取るオーバーロードで指定できるのは、`and_terms`、`not_terms`、等価フィルタです。比較フィルタ、`IS NULL` フィルタ、match-all のカウントには `CountOptions` を渡します。フィールドは `SearchOptions` と同じ `query_mode`、`and_terms`、`not_terms`、`filters` です。options のオーバーロードは `CountOptions` 型の引数だけを受け付けるので、`Count(table, query, {})` は引き続き語ベクターのオーバーロードを選びます。
+語ベクターを受け取るオーバーロードで指定できるのは、`and_terms`、`not_terms`、等価フィルタです。比較フィルタ、`IS NULL` フィルタ、match-all のカウントには `CountOptions` を渡します（[型付き検索オプション](#%E5%9E%8B%E4%BB%98%E3%81%8D%E6%A4%9C%E7%B4%A2%E3%82%AA%E3%83%95%E3%82%9A%E3%82%B7%E3%83%A7%E3%83%B3)を参照）。options のオーバーロードは `CountOptions` 型の引数だけを受け付けるので、`Count(table, query, {})` は引き続き語ベクターのオーバーロードを選びます。
 
-```cpp
+::: code-group
+
+```cpp [C++]
 CountOptions count_options;
 count_options.query_mode = QueryMode::kMatchAll;
 count_options.filters = {{"deleted_at", FilterOp::kIsNull, ""}};
 
 auto active = client.Count("app_db.articles", "", count_options);
 ```
+
+```c [C]
+MygramFilter_C live[] = {
+    {.key = "deleted_at", .op = MYGRAM_FILTER_IS_NULL, .value = NULL},
+};
+MygramCountOptions_C count_options = {0};
+count_options.struct_size = sizeof(count_options);
+count_options.query_mode = MYGRAM_QUERY_MATCH_ALL;
+count_options.filters = live;
+count_options.filter_count = 1;
+
+uint64_t total = 0;
+if (mygramclient_count_with_options(client, "app_db.articles", NULL,
+                                    &count_options, &total) == 0) {
+    printf("%" PRIu64 " 件の有効なドキュメント\n", total);
+}
+```
+
+:::
 
 ### FACET のページネーション
 
@@ -273,11 +436,13 @@ if (result) {
 
 ### 管理操作の認証
 
-管理操作に認証が必要なのは、サーバーの `api.admin_token` が空でない場合だけです。C++ の `ClientConfig` に管理トークンのフィールドはないため、同じ `MygramClient` で `AUTH` を送って認証します。レスポンスが `OK AUTHENTICATED` と完全に一致することを確認してから、`GetConfig`/`CONFIG`、`SetVariable`、`ShowVariables`、`Cache*`、`Optimize`、`Sync*`、`Dump*`、`Save`、`Load`、レプリケーション系のコマンド、`EnableDebug`/`DisableDebug` を呼び出してください。
+管理操作に認証が必要なのは、サーバーの `api.admin_token` が空でない場合だけです。`ClientConfig` にも C の設定構造体（`MygramClientConfig_C`、`MygramClientConfigV2_C`）にも管理トークンのフィールドはないため、接続済みの同じクライアントで `AUTH` を送って認証します。レスポンスが `OK AUTHENTICATED` と完全に一致することを確認してから、`GetConfig`/`CONFIG`、`SetVariable`、`ShowVariables`、`Cache*`、`Optimize`、`Sync*`、`Dump*`、`Save`、`Load`、レプリケーション系のコマンド、`EnableDebug`/`DisableDebug`（C ではそれに対応する関数）を呼び出してください。検索、count、get、facet には認証は不要です。
 
-raw コマンドの送信に成功しても、レスポンスを受信したことしか意味せず、認証に成功したとは限りません。手動で送った `AUTH` は現在の接続にだけ有効なので、再接続後にもう一度認証してください。検索、count、get、facet には認証は不要です。
+raw コマンドの送信に成功しても、レスポンスを受信したことしか意味せず、認証に成功したとは限りません。手動で送った `AUTH` は現在の接続にだけ有効なので、再接続後にもう一度認証してください。トークンや `AUTH` コマンドをログに出力しないでください。
 
-```cpp
+::: code-group
+
+```cpp [C++]
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -300,6 +465,40 @@ if (*auth != "OK AUTHENTICATED") {
 // トークンや AUTH コマンドをログに出力しないでください。
 auto optimized = client.Optimize("app_db.articles");
 ```
+
+```c [C]
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const char* token = getenv("MYGRAM_API_ADMIN_TOKEN");
+if (token == NULL) {
+    fprintf(stderr, "MYGRAM_API_ADMIN_TOKEN が設定されていません\n");
+    return 1;
+}
+char* auth_command = malloc(strlen("AUTH ") + strlen(token) + 1);
+char* response = NULL;
+if (auth_command == NULL) return 1;
+sprintf(auth_command, "AUTH %s", token);
+int rc = mygramclient_send_command(client, auth_command, &response);
+free(auth_command);
+if (rc != 0) {
+    mygramclient_free_string(response);
+    fprintf(stderr, "管理操作の認証リクエストに失敗: %s\n",
+            mygramclient_get_last_error(client));
+    return 1;
+}
+int authenticated = response != NULL && strcmp(response, "OK AUTHENTICATED") == 0;
+mygramclient_free_string(response);
+if (!authenticated) {
+    fprintf(stderr, "管理操作の認証が拒否されました\n");
+    return 1;
+}
+```
+
+:::
+
+C では、`mygramclient_send_command` の戻り値 `0` は raw レスポンスを受信したことだけを意味し、最後のエラーもクリアします。`mygramclient_get_last_error` は、戻り値が 0 以外のときにだけ呼び出してください。レスポンスは `mygramclient_free_string` で解放します。C API のリテラル検索語、AND/NOT 条件、フィルタ値、ハイライトタグにも C++ と同じ引用規則が適用されます。接続リセットによる送信失敗の後は、`mygramclient_get_last_error` を確認して再接続してから再試行してください。
 
 ### デバッグモード
 
@@ -405,64 +604,7 @@ if (simplified) {
 
 ## C API
 
-### 基本的な使い方
-
-```c
-#include <mygramdb/mygramclient_c.h>
-#include <inttypes.h>
-#include <stdio.h>
-
-int main() {
-    // クライアント設定
-    MygramClientConfigV2_C config = {
-        .struct_size = sizeof(config),
-        .version = MYGRAMCLIENT_CONFIG_V2_VERSION,
-        .host = "localhost",
-        .port = 11016,
-        .timeout_ms = 5000,
-        .recv_buffer_size = 65536,
-        .unix_socket_path = NULL,
-        .dump_save_timeout_ms = 600000,
-        .max_response_bytes = 64ULL * 1024ULL * 1024ULL,
-        .connect_timeout_ms = 1000
-    };
-
-    // クライアント作成
-    MygramClient_C* client = mygramclient_create_v2(&config);
-    if (!client) {
-        fprintf(stderr, "クライアント作成失敗\n");
-        return 1;
-    }
-
-    // 接続
-    if (mygramclient_connect(client) != 0) {
-        fprintf(stderr, "接続失敗: %s\n",
-                mygramclient_get_last_error(client));
-        mygramclient_destroy(client);
-        return 1;
-    }
-
-    // 検索
-    MygramSearchResult_C* result = NULL;
-    if (mygramclient_search(client, "app_db.articles", "hello", 100, 0, &result) == 0) {
-        printf("%" PRIu64 "件の結果を発見（%zu件表示）:\n",
-               (uint64_t)result->total_count, result->count);
-        for (size_t i = 0; i < result->count; i++) {
-            printf("  - %s\n", result->primary_keys[i]);
-        }
-        mygramclient_free_search_result(result);
-    } else {
-        fprintf(stderr, "検索失敗: %s\n",
-                mygramclient_get_last_error(client));
-    }
-
-    // クリーンアップ
-    mygramclient_disconnect(client);
-    mygramclient_destroy(client);
-
-    return 0;
-}
-```
+C API は同じクライアントに対するハンドルベースのインターフェースです。両方の言語にあるタスク（基本的な使い方、管理操作の認証、型付き検索、カウント）は、上の C++ API の各セクションに C++ と C のタブで載せています。このセクションでは C 固有の内容を扱います。
 
 ### C プログラムのコンパイル
 
@@ -470,115 +612,106 @@ int main() {
 cc -std=c11 myapp.c $(pkg-config --cflags --libs mygramclient) -o myapp
 ```
 
-### 管理操作の認証
-
-管理操作に認証が必要なのは、サーバーの `api.admin_token` が空でない場合だけです。`MygramClientConfig_C` と `MygramClientConfigV2_C` に管理トークンのフィールドはないため、管理系の関数を呼ぶ前に、接続済みの同じ `MygramClient_C` で `mygramclient_send_command` を使って `AUTH` を送ります。レスポンスが `OK AUTHENTICATED` と完全に一致することを確認してください。
-
-戻り値 `0` は raw レスポンスを受信したことだけを意味し、最後のエラーもクリアします。`mygramclient_get_last_error` は、戻り値が 0 以外のときにだけ呼び出してください。手動で送った `AUTH` は現在の接続にだけ有効なので、再接続後にもう一度送ります。認証が必要なのは、`GetConfig`/`CONFIG`、`SetVariable`、`ShowVariables`、`Cache*`、`Optimize`、`Sync*`、`Dump*`、`Save`、`Load`、レプリケーション系のコマンド、`EnableDebug`/`DisableDebug` に対応する C API です。検索、count、get、facet には不要です。レスポンスは `mygramclient_free_string` で解放し、トークンやコマンドをログに出力しないでください。
-
-C API のリテラル検索語、AND/NOT 条件、フィルタ値、ハイライトタグにも同じ引用規則が適用されます。接続リセット後の送信失敗は 0 以外のステータスを返すため、`mygramclient_get_last_error` を確認して再接続してから再試行してください。
-
-```c
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-const char* token = getenv("MYGRAM_API_ADMIN_TOKEN");
-if (token == NULL) {
-    fprintf(stderr, "MYGRAM_API_ADMIN_TOKEN が設定されていません\n");
-    return 1;
-}
-char* auth_command = malloc(strlen("AUTH ") + strlen(token) + 1);
-char* response = NULL;
-if (auth_command == NULL) return 1;
-sprintf(auth_command, "AUTH %s", token);
-int rc = mygramclient_send_command(client, auth_command, &response);
-free(auth_command);
-if (rc != 0) {
-    mygramclient_free_string(response);
-    fprintf(stderr, "管理操作の認証リクエストに失敗: %s\n",
-            mygramclient_get_last_error(client));
-    return 1;
-}
-int authenticated = response != NULL && strcmp(response, "OK AUTHENTICATED") == 0;
-mygramclient_free_string(response);
-if (!authenticated) {
-    fprintf(stderr, "管理操作の認証が拒否されました\n");
-    return 1;
-}
-```
-
 ### 高度な検索（C API）
 
-新しいコードでは `MygramSearchOptions_C` と `mygramclient_search_with_options` を使ってください。構造体はゼロ初期化し、`struct_size` を設定します。型付きフィルタは `=`、`!=`、`>`、`>=`、`<`、`<=`（`MYGRAM_FILTER_EQ` から `MYGRAM_FILTER_LTE`）に加えて、`MYGRAM_FILTER_IS_NULL` と `MYGRAM_FILTER_IS_NOT_NULL` を使えます。この 2 つの `value` は `NULL` または `""` にしてください。`fuzzy_distance` は `1` または `2` です。Boolean 式をリテラル検索ではなくそのまま送るには、`query_mode` を `MYGRAM_QUERY_BOOLEAN` にします。テキストなしで検索するには `MYGRAM_QUERY_MATCH_ALL` にします。この場合 `query` は `NULL` または `""` にでき、C++ と同じ制限（ハイライト、あいまい検索、`_score` ソートは使えない）があり、違反すると 7009 で失敗します。
+新しいコードでは `MygramSearchOptions_C` と `mygramclient_search_with_options` を使ってください。構造体はゼロ初期化し、`struct_size` を設定します。例は[型付き検索オプション](#%E5%9E%8B%E4%BB%98%E3%81%8D%E6%A4%9C%E7%B4%A2%E3%82%AA%E3%83%95%E3%82%9A%E3%82%B7%E3%83%A7%E3%83%B3)にあります。旧 `mygramclient_search_advanced()` 関数の `sort_desc` 引数は別の規則で、`0` が昇順、`0` 以外が降順です。
 
-`MygramSearchOptions_C` の `sort_desc` は、0 以上なら降順、負数なら昇順です。そのため、型付き構造体をゼロ初期化するとデフォルトの降順になります。旧 `mygramclient_search_advanced()` 関数の `sort_desc` 引数は別の規則で、`0` が昇順、`0` 以外が降順です。
+#### MygramSearchOptions_C
 
-新しい C プログラムでは `MygramClientConfigV2_C` を使います。タイムアウトと上限に関するフィールドは次のとおりです。
+`offset` までのフィールドは必須です。`struct_size` を超えるフィールドは無視され、下表のデフォルトになります。
 
-| フィールド | 動作 |
-|-------|----------|
-| `timeout_ms` | 通常操作の期限 |
-| `connect_timeout_ms` | 接続の期限。`0` なら `timeout_ms` を使う |
-| `max_response_bytes` | レスポンスフレーム 1 つの上限。`0` なら 64 MiB |
-| `dump_*_timeout_ms`、`optimize_timeout_ms` | 操作別の期限。`0` または古い構造体にない場合は、クライアントのデフォルトを使う |
-| `unix_socket_path` | 設定すると Unix ソケットで接続する。TCP の host/port より優先される |
+| フィールド | 型 | デフォルト | 意味 |
+|-----------|----|-----------|------|
+| `struct_size` | `uint32_t` | 必須 | `sizeof(MygramSearchOptions_C)`、または呼び出し側がビルドされたときのサイズ |
+| `limit` | `uint32_t` | `0` | 最大件数。`0` ならサーバーのデフォルト |
+| `offset` | `uint32_t` | `0` | スキップする件数 |
+| `and_terms`、`and_count` | `const char* const*`、`size_t` | `NULL`、`0` | 追加の必須語とその個数 |
+| `not_terms`、`not_count` | `const char* const*`、`size_t` | `NULL`、`0` | 除外語とその個数 |
+| `filters`、`filter_count` | `const MygramFilter_C*`、`size_t` | `NULL`、`0` | フィルタ配列とその長さ |
+| `sort_column` | `const char*` | `NULL` | ソートに使うカラム |
+| `sort_desc` | `int` | `0` | `0` 以上なら降順、負数なら昇順 |
+| `fuzzy_distance` | `uint32_t` | `0` | `0` ならあいまい検索は無効。有効にするときは `1` または `2` |
+| `highlight` | `int` | `0` | 0 以外でハイライトを有効にする |
+| `highlight_open_tag`、`highlight_close_tag` | `const char*` | `NULL` | 各マッチの前後に付けるタグ |
+| `highlight_snippet_length` | `uint32_t` | `0` | スニペットの長さ。`0` ならサーバーのデフォルト |
+| `highlight_max_fragments` | `uint32_t` | `0` | 最大フラグメント数。`0` ならサーバーのデフォルト |
+| `query_mode` | `MygramQueryMode_C` | `MYGRAM_QUERY_LITERAL` | クエリの送り方 |
 
-`MygramClientConfigV2_C` と `MygramSearchOptions_C` は、同じ共有ライブラリ ABI メジャーの範囲で末尾にフィールドを追加できる、サイズ認識の構造体です。呼び出し側が把握しているサイズを `struct_size` に設定してください。ライブラリは後ろのフィールドを無視し、デフォルト値を使います。V2 設定では `version` にも `MYGRAMCLIENT_CONFIG_V2_VERSION` を設定します。従来の `MygramClientConfig_C` と `mygramclient_create()` も引き続き使えます。
+#### MygramCountOptions_C
 
-```c
-MygramFilter_C filters[] = {
-    {.key = "status", .op = MYGRAM_FILTER_EQ, .value = "active"},
-};
-MygramSearchOptions_C options = {0};
-options.struct_size = sizeof(options);
-options.limit = 50;
-options.offset = 20;
-options.filters = filters;
-options.filter_count = 1;
-options.query_mode = MYGRAM_QUERY_BOOLEAN;
+同じ型付き句を使うカウントには `mygramclient_count_with_options` を使います。`query_mode` までのフィールドは必須です。match-all モードではクエリに `NULL` または空文字列を渡します。
 
-MygramSearchResultWithHighlights_C* result = NULL;
-if (mygramclient_search_with_options(client, "app_db.articles",
-        "technology OR programming", &options, &result) == 0) {
-    mygramclient_free_search_result_with_highlights(result);
-}
-```
+| フィールド | 型 | デフォルト | 意味 |
+|-----------|----|-----------|------|
+| `struct_size` | `uint32_t` | 必須 | `sizeof(MygramCountOptions_C)`、または呼び出し側がビルドされたときのサイズ |
+| `query_mode` | `MygramQueryMode_C` | `MYGRAM_QUERY_LITERAL` | クエリの送り方 |
+| `and_terms`、`and_count` | `const char* const*`、`size_t` | `NULL`、`0` | 追加の必須語とその個数 |
+| `not_terms`、`not_count` | `const char* const*`、`size_t` | `NULL`、`0` | 除外語とその個数 |
+| `filters`、`filter_count` | `const MygramFilter_C*`、`size_t` | `NULL`、`0` | フィルタ配列とその長さ |
 
-同じ型付き句を使うカウントには `mygramclient_count_with_options` を使います。`MygramCountOptions_C` はゼロ初期化して `struct_size` を設定し、`query_mode`、`and_terms`/`and_count`、`not_terms`/`not_count`、`filters`/`filter_count` を指定します。match-all モードではクエリに `NULL` または空文字列を渡します。
+#### MygramFilter_C
 
-```c
-MygramFilter_C live[] = {
-    {.key = "deleted_at", .op = MYGRAM_FILTER_IS_NULL, .value = NULL},
-};
-MygramCountOptions_C count_options = {0};
-count_options.struct_size = sizeof(count_options);
-count_options.query_mode = MYGRAM_QUERY_MATCH_ALL;
-count_options.filters = live;
-count_options.filter_count = 1;
+| フィールド | 型 | 意味 |
+|-----------|----|------|
+| `key` | `const char*` | カラム名 |
+| `op` | `MygramFilterOp_C` | 比較演算子 |
+| `value` | `const char*` | 比較する値。null 系の演算子では `NULL` または `""` にする |
 
-uint64_t total = 0;
-if (mygramclient_count_with_options(client, "app_db.articles", NULL,
-                                    &count_options, &total) == 0) {
-    printf("%" PRIu64 " 件の有効なドキュメント\n", total);
-}
-```
+#### 列挙値
+
+| C++ | C |
+|-----|---|
+| `FilterOp::kEqual` | `MYGRAM_FILTER_EQ` |
+| `FilterOp::kNotEqual` | `MYGRAM_FILTER_NE` |
+| `FilterOp::kGreaterThan` | `MYGRAM_FILTER_GT` |
+| `FilterOp::kGreaterThanOrEqual` | `MYGRAM_FILTER_GTE` |
+| `FilterOp::kLessThan` | `MYGRAM_FILTER_LT` |
+| `FilterOp::kLessThanOrEqual` | `MYGRAM_FILTER_LTE` |
+| `FilterOp::kIsNull` | `MYGRAM_FILTER_IS_NULL` |
+| `FilterOp::kIsNotNull` | `MYGRAM_FILTER_IS_NOT_NULL` |
+| `QueryMode::kLiteral` | `MYGRAM_QUERY_LITERAL` |
+| `QueryMode::kBoolean` | `MYGRAM_QUERY_BOOLEAN` |
+| `QueryMode::kMatchAll` | `MYGRAM_QUERY_MATCH_ALL` |
+
+各クエリモードの制限は C++ と同じで、違反すると 7009 で失敗します。
+
+#### MygramClientConfigV2_C
+
+新しい C プログラムでは `MygramClientConfigV2_C` を使います。デフォルトは、値が 0（ポインターなら `NULL`）のフィールドと、`struct_size` を超えるフィールドに適用されます。
+
+| フィールド | 型 | デフォルト | 意味 |
+|-----------|----|-----------|------|
+| `struct_size` | `uint32_t` | 必須 | `sizeof(MygramClientConfigV2_C)`、または呼び出し側がビルドされたときのサイズ |
+| `version` | `uint32_t` | 必須 | `MYGRAMCLIENT_CONFIG_V2_VERSION` |
+| `host` | `const char*` | `"127.0.0.1"` | TCP ホスト |
+| `port` | `uint16_t` | `11016` | TCP ポート |
+| `timeout_ms` | `uint32_t` | `5000` | 通常操作の期限 |
+| `recv_buffer_size` | `uint32_t` | `65536` | 受信バッファサイズ |
+| `unix_socket_path` | `const char*` | `NULL` | `NULL` でないと Unix ソケットで接続する。TCP の host/port より優先される |
+| `dump_save_timeout_ms` | `uint32_t` | `300000` | 非同期 `DUMP SAVE` の期限 |
+| `max_response_bytes` | `uint64_t` | 64 MiB | レスポンスフレーム 1 つの上限 |
+| `connect_timeout_ms` | `uint32_t` | `0` | 接続の期限。`0` なら `timeout_ms` を使う |
+| `dump_load_timeout_ms` | `uint32_t` | `300000` | `DUMP LOAD` の期限 |
+| `dump_verify_timeout_ms` | `uint32_t` | `300000` | `DUMP VERIFY` の期限 |
+| `optimize_timeout_ms` | `uint32_t` | `300000` | `OPTIMIZE` の期限 |
+
+従来の `MygramClientConfig_C`（`mygramclient_create()` で使います）が持つのは `host`、`port`、`timeout_ms`、`recv_buffer_size` だけで、デフォルトも同じです。
+
+`MygramClientConfigV2_C`、`MygramSearchOptions_C`、`MygramCountOptions_C` は、同じ共有ライブラリ ABI メジャーの範囲で末尾にフィールドを追加できる、サイズ認識の構造体です。呼び出し側が把握しているサイズを `struct_size` に設定してください。ライブラリは後ろのフィールドを無視し、デフォルト値を使います。
 
 FACET のページには `mygramclient_facet_paged(client, table, column, query, limit, offset, &result)` を使います。`result->total_count` はページネーション前の異なる値の総数です。結果は `mygramclient_free_facet_result` で解放してください。
 
 ### C の解析済み検索式のフィールド
 
-`MygramParsedExpression_C` は `main_term`、`and_terms`（個数は `and_count`）、`not_terms`（個数は `not_count`）を持ちます。optional 系のフィールドはありません。OR やグループ化を含む式には変換 API を使ってください。
+`MygramParsedExpression_C` に optional 系のフィールドはありません。OR やグループ化を含む式には変換 API を使ってください。
 
-```c
-typedef struct {
-    char* main_term;
-    char** and_terms;
-    size_t and_count;
-    char** not_terms;
-    size_t not_count;
-} MygramParsedExpression_C;
-```
+| フィールド | 型 | 意味 |
+|-----------|----|------|
+| `main_term` | `char*` | メインの検索語（最初の必須語） |
+| `and_terms` | `char**` | 追加の必須語 |
+| `and_count` | `size_t` | AND 語の個数 |
+| `not_terms` | `char**` | 除外語 |
+| `not_count` | `size_t` | NOT 語の個数 |
 
 ### C の検索式診断
 
@@ -691,16 +824,19 @@ NODE_API_MODULE(mygramdb, Init)
 
 #### ClientConfig
 
-| フィールド | デフォルト | 説明 |
-|-------|---------|-------------|
-| `host` | `"127.0.0.1"` | サーバーホスト名 |
-| `port` | `11016` | サーバーポート |
-| `timeout_ms` | `5000` | 通常操作のタイムアウト |
-| `connect_timeout_ms` | `0` | 接続タイムアウト。`0` なら `timeout_ms` を使用 |
-| `recv_buffer_size` | `65536` | 受信バッファサイズ。`0` ならデフォルト、16 MiB を超える値は 16 MiB に切り詰め |
-| `max_response_bytes` | `67108864`（64 MiB） | 最大レスポンスフレーム。`0` なら 64 MiB を使用 |
-| `unix_socket_path` | 空 | Unix ソケットのパス。設定時は TCP より優先 |
-| `dump_save_timeout_ms`、`dump_load_timeout_ms`、`dump_verify_timeout_ms`、`optimize_timeout_ms` | `300000` | 操作別の期限（ミリ秒）。`0` なら `timeout_ms` を使用 |
+| フィールド | 型 | デフォルト | 意味 |
+|-----------|----|-----------|------|
+| `host` | `std::string` | `"127.0.0.1"` | サーバーホスト名 |
+| `port` | `uint16_t` | `11016` | サーバーポート |
+| `timeout_ms` | `uint32_t` | `5000` | 通常操作のタイムアウト |
+| `connect_timeout_ms` | `uint32_t` | `0` | 接続タイムアウト。`0` なら `timeout_ms` を使用 |
+| `dump_save_timeout_ms` | `uint32_t` | `300000` | 非同期 `DUMP SAVE` の最大待ち時間。`0` なら `timeout_ms` を使用 |
+| `dump_load_timeout_ms` | `uint32_t` | `300000` | `DUMP LOAD` のタイムアウト。`0` なら `timeout_ms` を使用 |
+| `dump_verify_timeout_ms` | `uint32_t` | `300000` | `DUMP VERIFY` のタイムアウト。`0` なら `timeout_ms` を使用 |
+| `optimize_timeout_ms` | `uint32_t` | `300000` | `OPTIMIZE` のタイムアウト。`0` なら `timeout_ms` を使用 |
+| `recv_buffer_size` | `uint32_t` | `65536` | 受信バッファサイズ。`0` ならデフォルト、16 MiB を超える値は 16 MiB に切り詰め |
+| `max_response_bytes` | `uint64_t` | `67108864`（64 MiB） | 最大レスポンスフレーム。`0` なら 64 MiB を使用 |
+| `unix_socket_path` | `std::string` | 空 | Unix ソケットのパス。設定時は TCP より優先 |
 
 #### SearchResponse
 

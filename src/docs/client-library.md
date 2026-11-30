@@ -58,7 +58,11 @@ The shared library is `VERSION 2.1.0` with `SOVERSION 2`. Minor versions within 
 
 ### Basic Usage
 
-```cpp
+Configure a client, connect, search, and read the results. In C the same steps use a `MygramClientConfigV2_C` and the handle functions; see [Advanced Search (C API)](#advanced-search-c-api) for its fields.
+
+::: code-group
+
+```cpp [C++]
 #include <mygramdb/mygramclient.h>
 #include <iostream>
 
@@ -96,6 +100,65 @@ int main() {
     return 0;
 }
 ```
+
+```c [C]
+#include <mygramdb/mygramclient_c.h>
+#include <inttypes.h>
+#include <stdio.h>
+
+int main() {
+    // Configure client
+    MygramClientConfigV2_C config = {
+        .struct_size = sizeof(config),
+        .version = MYGRAMCLIENT_CONFIG_V2_VERSION,
+        .host = "localhost",
+        .port = 11016,
+        .timeout_ms = 5000,
+        .recv_buffer_size = 65536,
+        .unix_socket_path = NULL,
+        .dump_save_timeout_ms = 600000,
+        .max_response_bytes = 64ULL * 1024ULL * 1024ULL,
+        .connect_timeout_ms = 1000
+    };
+
+    // Create client
+    MygramClient_C* client = mygramclient_create_v2(&config);
+    if (!client) {
+        fprintf(stderr, "Failed to create client\n");
+        return 1;
+    }
+
+    // Connect
+    if (mygramclient_connect(client) != 0) {
+        fprintf(stderr, "Connection failed: %s\n",
+                mygramclient_get_last_error(client));
+        mygramclient_destroy(client);
+        return 1;
+    }
+
+    // Search
+    MygramSearchResult_C* result = NULL;
+    if (mygramclient_search(client, "app_db.articles", "hello", 100, 0, &result) == 0) {
+        printf("Found %" PRIu64 " results (showing %zu):\n",
+               (uint64_t)result->total_count, result->count);
+        for (size_t i = 0; i < result->count; i++) {
+            printf("  - %s\n", result->primary_keys[i]);
+        }
+        mygramclient_free_search_result(result);
+    } else {
+        fprintf(stderr, "Search failed: %s\n",
+                mygramclient_get_last_error(client));
+    }
+
+    // Cleanup
+    mygramclient_disconnect(client);
+    mygramclient_destroy(client);
+
+    return 0;
+}
+```
+
+:::
 
 ### Consume the installed SDK
 
@@ -157,7 +220,7 @@ Table names, column names, filter keys, and names passed to `SetVariable` must n
 
 ### Typed Search Options
 
-Use `SearchOptions` when a query needs comparison filters, fuzzy matching, highlighting, sorting, or pagination. Use `SearchRaw` only for a boolean expression you construct deliberately.
+Use `SearchOptions` when a query needs comparison filters, fuzzy matching, highlighting, sorting, or pagination. Use `SearchRaw` only for a boolean expression you construct deliberately. In C, `MygramSearchOptions_C` carries the same settings; see [Advanced Search (C API)](#advanced-search-c-api).
 
 ::: warning Concurrency per connection
 `MygramClient` serializes concurrent commands on its single TCP connection, so it is safe to share for correctness; one instance still executes one request at a time. Use several instances when you need throughput.
@@ -169,7 +232,60 @@ Holding one client per worker or thread and reusing it beats reconnecting for ev
 `ClientConfig::host` accepts an IPv4 or IPv6 literal (for example, `"::1"`) and hostnames that resolve only to IPv6. `Connect()` tries the addresses returned by the system resolver. If a peer resets the connection while a command is being sent, `SendCommand()` returns a typed error and disconnects the socket; create a fresh client before retrying. Responses are accumulated until the protocol marks them complete, so a small `recv_buffer_size` does not truncate multi-line responses such as highlighted searches, DEBUG output, or `SHOW VARIABLES`.
 :::
 
-```cpp
+#### SearchOptions
+
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `query_mode` | `QueryMode` | `kLiteral` | How the query text is sent; see `QueryMode` below |
+| `limit` | `uint32_t` | `0` | Maximum results; `0` uses the server's `api.default_limit` |
+| `offset` | `uint32_t` | `0` | Number of results to skip |
+| `and_terms` | `std::vector<std::string>` | empty | Additional required terms |
+| `not_terms` | `std::vector<std::string>` | empty | Excluded terms |
+| `filters` | `std::vector<FilterCondition>` | empty | Filter conditions |
+| `sort_column` | `std::string` | empty | Column for the sort clause; empty sorts by primary key |
+| `sort_desc` | `bool` | `true` | Sort descending |
+| `fuzzy_distance` | `std::optional<uint32_t>` | unset | Edit distance for fuzzy matching; unset disables it |
+| `highlight` | `std::optional<HighlightOptions>` | unset | Highlight settings; unset disables highlighting |
+
+#### FilterCondition
+
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `key` | `std::string` | empty | Column name |
+| `op` | `FilterOp` | `kEqual` | Comparison operator |
+| `value` | `std::string` | empty | Comparison value; must be empty for `kIsNull` and `kIsNotNull`, and a non-empty value is rejected |
+
+`FilterOp` values: `kEqual`, `kNotEqual`, `kGreaterThan`, `kGreaterThanOrEqual`, `kLessThan`, `kLessThanOrEqual`, plus `kIsNull` (the column stores no value) and `kIsNotNull` (the column stores a value).
+
+#### HighlightOptions
+
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `open_tag` | `std::string` | empty | Text inserted before each match |
+| `close_tag` | `std::string` | empty | Text inserted after each match |
+| `snippet_length` | `uint32_t` | `0` | Snippet length; `0` uses the server default |
+| `max_fragments` | `uint32_t` | `0` | Maximum fragments per snippet; `0` uses the server default |
+
+#### QueryMode
+
+| Value | Meaning |
+|-------|---------|
+| `kLiteral` (default) | The query is literal text. An empty or Unicode-whitespace-only query is rejected with `kClientInvalidArgument` (7009) |
+| `kBoolean` | The query is a boolean expression, sent as written. An empty or whitespace-only query is rejected as in literal mode |
+| `kMatchAll` | No search expression is sent: `query` must be empty, `and_terms` act as the search terms, and the filters narrow the rows. Combining it with `highlight`, `fuzzy_distance`, or a `_score` sort fails with 7009 before anything is sent |
+
+#### CountOptions
+
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `query_mode` | `QueryMode` | `kLiteral` | Same as in `SearchOptions` |
+| `and_terms` | `std::vector<std::string>` | empty | Additional required terms |
+| `not_terms` | `std::vector<std::string>` | empty | Excluded terms |
+| `filters` | `std::vector<FilterCondition>` | empty | Filter conditions |
+
+::: code-group
+
+```cpp [C++]
 SearchOptions options;
 options.limit = 50;
 options.offset = 20;
@@ -186,7 +302,35 @@ if (!result) {
 }
 ```
 
-`FilterOp::kIsNull` and `FilterOp::kIsNotNull` match documents that store no value, or a value, in the column. Leave `value` empty for both; a non-empty value is rejected.
+```c [C]
+MygramFilter_C filters[] = {
+    {.key = "status", .op = MYGRAM_FILTER_EQ, .value = "active"},
+};
+MygramSearchOptions_C options = {0};
+options.struct_size = sizeof(options);
+options.limit = 50;
+options.offset = 20;
+options.sort_column = "created_at";
+options.filters = filters;
+options.filter_count = 1;
+options.fuzzy_distance = 1;
+options.highlight = 1;
+options.highlight_open_tag = "<strong>";
+options.highlight_close_tag = "</strong>";
+options.highlight_snippet_length = 200;
+options.highlight_max_fragments = 3;
+options.query_mode = MYGRAM_QUERY_BOOLEAN;
+
+MygramSearchResultWithHighlights_C* result = NULL;
+if (mygramclient_search_with_options(client, "app_db.articles",
+        "technology OR programming", &options, &result) == 0) {
+    mygramclient_free_search_result_with_highlights(result);
+}
+```
+
+:::
+
+Filter for documents that store no value in a column:
 
 ```cpp
 SearchOptions options;
@@ -194,7 +338,7 @@ options.limit = 50;
 options.filters = {{"deleted_at", FilterOp::kIsNull, ""}};
 ```
 
-`QueryMode::kMatchAll` searches without text: `query` must be empty, and no search expression is sent, so `and_terms` act as the search terms and the filters narrow the rows. Combining it with `highlight`, `fuzzy_distance`, or a `_score` sort fails with `kClientInvalidArgument` (7009) before anything is sent.
+Search without text in match-all mode:
 
 ```cpp
 SearchOptions options;
@@ -205,8 +349,6 @@ options.filters = {{"status", FilterOp::kEqual, "active"}};
 
 auto result = client.Search("app_db.articles", "", options);
 ```
-
-In literal and boolean mode, an empty or Unicode-whitespace-only query is rejected with the same code. Use `kMatchAll` for requests that have no search text.
 
 ### Count Query
 
@@ -219,15 +361,36 @@ if (result) {
 }
 ```
 
-The term-vector overload takes `and_terms`, `not_terms`, and equality filters. For comparison filters, `IS NULL` filters, or match-all counting, pass a `CountOptions`, which has the `query_mode`, `and_terms`, `not_terms`, and `filters` fields of `SearchOptions`. The options overload accepts only a `CountOptions` argument, so `Count(table, query, {})` still selects the term-vector overload.
+The term-vector overload takes `and_terms`, `not_terms`, and equality filters. For comparison filters, `IS NULL` filters, or match-all counting, pass a `CountOptions` (see [Typed Search Options](#typed-search-options)). The options overload accepts only a `CountOptions` argument, so `Count(table, query, {})` still selects the term-vector overload.
 
-```cpp
+::: code-group
+
+```cpp [C++]
 CountOptions count_options;
 count_options.query_mode = QueryMode::kMatchAll;
 count_options.filters = {{"deleted_at", FilterOp::kIsNull, ""}};
 
 auto active = client.Count("app_db.articles", "", count_options);
 ```
+
+```c [C]
+MygramFilter_C live[] = {
+    {.key = "deleted_at", .op = MYGRAM_FILTER_IS_NULL, .value = NULL},
+};
+MygramCountOptions_C count_options = {0};
+count_options.struct_size = sizeof(count_options);
+count_options.query_mode = MYGRAM_QUERY_MATCH_ALL;
+count_options.filters = live;
+count_options.filter_count = 1;
+
+uint64_t total = 0;
+if (mygramclient_count_with_options(client, "app_db.articles", NULL,
+                                    &count_options, &total) == 0) {
+    printf("%" PRIu64 " live documents\n", total);
+}
+```
+
+:::
 
 ### Facet pagination
 
@@ -269,11 +432,13 @@ if (result) {
 
 ### Administrative authentication
 
-Administrative commands need authentication only when the server has a non-empty `api.admin_token`. The C++ `ClientConfig` has no admin-token field, so authenticate by sending `AUTH` on the same `MygramClient`. Require the exact response `OK AUTHENTICATED` before calling `GetConfig`/`CONFIG`, `SetVariable`, `ShowVariables`, `Cache*`, `Optimize`, `Sync*`, `Dump*`, `Save`, `Load`, the replication commands, or `EnableDebug`/`DisableDebug`.
+Administrative commands need authentication only when the server has a non-empty `api.admin_token`. Neither `ClientConfig` nor the C configuration structures (`MygramClientConfig_C`, `MygramClientConfigV2_C`) has an admin-token field, so authenticate by sending `AUTH` on the same connected client. Require the exact response `OK AUTHENTICATED` before calling `GetConfig`/`CONFIG`, `SetVariable`, `ShowVariables`, `Cache*`, `Optimize`, `Sync*`, `Dump*`, `Save`, `Load`, the replication commands, or `EnableDebug`/`DisableDebug` (or their C equivalents). Search, count, get, and facet operations do not require authentication.
 
-A successful raw send only means a response was received, not that authentication succeeded. A manually sent `AUTH` applies to the current connection, so authenticate again after reconnecting. Search, count, get, and facet operations do not require authentication.
+A successful raw send only means a response was received, not that authentication succeeded. A manually sent `AUTH` applies to the current connection, so authenticate again after reconnecting. Never log the token or the `AUTH` command.
 
-```cpp
+::: code-group
+
+```cpp [C++]
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -296,6 +461,40 @@ if (*auth != "OK AUTHENTICATED") {
 // Do not log the token or the AUTH command.
 auto optimized = client.Optimize("app_db.articles");
 ```
+
+```c [C]
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const char* token = getenv("MYGRAM_API_ADMIN_TOKEN");
+if (token == NULL) {
+    fprintf(stderr, "MYGRAM_API_ADMIN_TOKEN is not set\n");
+    return 1;
+}
+char* auth_command = malloc(strlen("AUTH ") + strlen(token) + 1);
+char* response = NULL;
+if (auth_command == NULL) return 1;
+sprintf(auth_command, "AUTH %s", token);
+int rc = mygramclient_send_command(client, auth_command, &response);
+free(auth_command);
+if (rc != 0) {
+    mygramclient_free_string(response);
+    fprintf(stderr, "Admin authentication request failed: %s\n",
+            mygramclient_get_last_error(client));
+    return 1;
+}
+int authenticated = response != NULL && strcmp(response, "OK AUTHENTICATED") == 0;
+mygramclient_free_string(response);
+if (!authenticated) {
+    fprintf(stderr, "Admin authentication was rejected\n");
+    return 1;
+}
+```
+
+:::
+
+In C, a `0` return from `mygramclient_send_command` only means a raw response was received, and it clears the last error. Call `mygramclient_get_last_error` only when the return value is nonzero, and free the response with `mygramclient_free_string`. The C API uses the same quoting rule as C++ for literal search text, AND/NOT terms, filter values, and highlight tags. After a failed send caused by a reset, inspect `mygramclient_get_last_error`, reconnect, and then retry.
 
 ### Debug Mode
 
@@ -401,64 +600,7 @@ if (simplified) {
 
 ## C API
 
-### Basic Usage
-
-```c
-#include <mygramdb/mygramclient_c.h>
-#include <inttypes.h>
-#include <stdio.h>
-
-int main() {
-    // Configure client
-    MygramClientConfigV2_C config = {
-        .struct_size = sizeof(config),
-        .version = MYGRAMCLIENT_CONFIG_V2_VERSION,
-        .host = "localhost",
-        .port = 11016,
-        .timeout_ms = 5000,
-        .recv_buffer_size = 65536,
-        .unix_socket_path = NULL,
-        .dump_save_timeout_ms = 600000,
-        .max_response_bytes = 64ULL * 1024ULL * 1024ULL,
-        .connect_timeout_ms = 1000
-    };
-
-    // Create client
-    MygramClient_C* client = mygramclient_create_v2(&config);
-    if (!client) {
-        fprintf(stderr, "Failed to create client\n");
-        return 1;
-    }
-
-    // Connect
-    if (mygramclient_connect(client) != 0) {
-        fprintf(stderr, "Connection failed: %s\n",
-                mygramclient_get_last_error(client));
-        mygramclient_destroy(client);
-        return 1;
-    }
-
-    // Search
-    MygramSearchResult_C* result = NULL;
-    if (mygramclient_search(client, "app_db.articles", "hello", 100, 0, &result) == 0) {
-        printf("Found %" PRIu64 " results (showing %zu):\n",
-               (uint64_t)result->total_count, result->count);
-        for (size_t i = 0; i < result->count; i++) {
-            printf("  - %s\n", result->primary_keys[i]);
-        }
-        mygramclient_free_search_result(result);
-    } else {
-        fprintf(stderr, "Search failed: %s\n",
-                mygramclient_get_last_error(client));
-    }
-
-    // Cleanup
-    mygramclient_disconnect(client);
-    mygramclient_destroy(client);
-
-    return 0;
-}
-```
+The C API is a handle-based interface over the same client. Tasks that exist in both languages (basic usage, administrative authentication, typed search, count) are shown as C++ and C tabs in the C++ API sections above; this section covers what is specific to C.
 
 ### Compiling C Programs
 
@@ -466,115 +608,106 @@ int main() {
 cc -std=c11 myapp.c $(pkg-config --cflags --libs mygramclient) -o myapp
 ```
 
-### Administrative authentication
-
-Administrative commands need authentication only when the server has a non-empty `api.admin_token`. `MygramClientConfig_C` and `MygramClientConfigV2_C` have no admin-token field, so before calling an administrative function, send `AUTH` with `mygramclient_send_command` on the same connected `MygramClient_C`. Require the exact response `OK AUTHENTICATED`.
-
-A `0` return only means a raw response was received, and it clears the last error. Call `mygramclient_get_last_error` only when the return value is nonzero. A manually sent `AUTH` applies to the current connection, so send it again after reconnecting. The requirement covers the C equivalents of `GetConfig`/`CONFIG`, `SetVariable`, `ShowVariables`, `Cache*`, `Optimize`, `Sync*`, `Dump*`, `Save`, `Load`, the replication commands, and `EnableDebug`/`DisableDebug`, but not search, count, get, or facet. Free the response with `mygramclient_free_string`, and never log the token or the command.
-
-The C API uses the same quoting rule for literal search text, AND/NOT terms, filter values, and highlight tags. A failed send after a reset returns a nonzero status; inspect `mygramclient_get_last_error`, reconnect, and then retry.
-
-```c
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-const char* token = getenv("MYGRAM_API_ADMIN_TOKEN");
-if (token == NULL) {
-    fprintf(stderr, "MYGRAM_API_ADMIN_TOKEN is not set\n");
-    return 1;
-}
-char* auth_command = malloc(strlen("AUTH ") + strlen(token) + 1);
-char* response = NULL;
-if (auth_command == NULL) return 1;
-sprintf(auth_command, "AUTH %s", token);
-int rc = mygramclient_send_command(client, auth_command, &response);
-free(auth_command);
-if (rc != 0) {
-    mygramclient_free_string(response);
-    fprintf(stderr, "Admin authentication request failed: %s\n",
-            mygramclient_get_last_error(client));
-    return 1;
-}
-int authenticated = response != NULL && strcmp(response, "OK AUTHENTICATED") == 0;
-mygramclient_free_string(response);
-if (!authenticated) {
-    fprintf(stderr, "Admin authentication was rejected\n");
-    return 1;
-}
-```
-
 ### Advanced Search (C API)
 
-For new code, use `MygramSearchOptions_C` and `mygramclient_search_with_options`. Zero-initialize the structure and set `struct_size`; its typed filters support `=`, `!=`, `>`, `>=`, `<`, and `<=` (`MYGRAM_FILTER_EQ` through `MYGRAM_FILTER_LTE`), plus `MYGRAM_FILTER_IS_NULL` and `MYGRAM_FILTER_IS_NOT_NULL`, whose `value` must be `NULL` or `""`. `fuzzy_distance` is `1` or `2`. Set `query_mode` to `MYGRAM_QUERY_BOOLEAN` to send a boolean expression instead of a literal query, or to `MYGRAM_QUERY_MATCH_ALL` to search without text: `query` may then be `NULL` or `""`, and the same restrictions as in C++ apply (no highlight, fuzzy, or `_score` sort; violations fail with 7009).
+For new code, use `MygramSearchOptions_C` and `mygramclient_search_with_options`. Zero-initialize the structure and set `struct_size`; the example is under [Typed Search Options](#typed-search-options). The older `mygramclient_search_advanced()` function uses a different `sort_desc` convention: its argument is `0` for ascending and non-zero for descending.
 
-In `MygramSearchOptions_C`, `sort_desc` values of `0` or greater mean descending, and a negative value means ascending. Zero-initializing the typed structure therefore keeps the default descending order. The older `mygramclient_search_advanced()` function uses a different convention: its `sort_desc` argument is `0` for ascending and non-zero for descending.
+#### MygramSearchOptions_C
 
-`MygramClientConfigV2_C` is the preferred configuration for new C programs. Its timeout and limit fields behave as follows.
+The fields through `offset` are mandatory; fields beyond `struct_size` are ignored and take the defaults below.
 
-| Field | Behavior |
-|-------|----------|
-| `timeout_ms` | Deadline for ordinary operations |
-| `connect_timeout_ms` | Connection deadline; `0` falls back to `timeout_ms` |
-| `max_response_bytes` | Limit for one response frame; `0` means 64 MiB |
-| `dump_*_timeout_ms`, `optimize_timeout_ms` | Operation-specific deadlines; `0`, or absence in an older structure, uses the client defaults |
-| `unix_socket_path` | Connect through a Unix socket; takes precedence over TCP host and port |
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `struct_size` | `uint32_t` | required | `sizeof(MygramSearchOptions_C)`, or the size the caller was built against |
+| `limit` | `uint32_t` | `0` | Maximum results; `0` uses the server default |
+| `offset` | `uint32_t` | `0` | Number of results to skip |
+| `and_terms`, `and_count` | `const char* const*`, `size_t` | `NULL`, `0` | Additional required terms and their count |
+| `not_terms`, `not_count` | `const char* const*`, `size_t` | `NULL`, `0` | Excluded terms and their count |
+| `filters`, `filter_count` | `const MygramFilter_C*`, `size_t` | `NULL`, `0` | Filter array and its length |
+| `sort_column` | `const char*` | `NULL` | Column for the sort clause |
+| `sort_desc` | `int` | `0` | `0` or positive sorts descending; negative sorts ascending |
+| `fuzzy_distance` | `uint32_t` | `0` | `0` disables fuzzy matching; otherwise `1` or `2` |
+| `highlight` | `int` | `0` | Nonzero enables highlighting |
+| `highlight_open_tag`, `highlight_close_tag` | `const char*` | `NULL` | Tags placed around each match |
+| `highlight_snippet_length` | `uint32_t` | `0` | Snippet length; `0` uses the server default |
+| `highlight_max_fragments` | `uint32_t` | `0` | Maximum fragments; `0` uses the server default |
+| `query_mode` | `MygramQueryMode_C` | `MYGRAM_QUERY_LITERAL` | How the query is sent |
 
-Both `MygramClientConfigV2_C` and `MygramSearchOptions_C` are append-only, size-aware structures within the same shared-library ABI major. Set `struct_size` to the size your caller knows. The library ignores later fields and supplies their defaults. V2 configurations also set `version` to `MYGRAMCLIENT_CONFIG_V2_VERSION`. The legacy `MygramClientConfig_C` and `mygramclient_create()` remain available.
+#### MygramCountOptions_C
 
-```c
-MygramFilter_C filters[] = {
-    {.key = "status", .op = MYGRAM_FILTER_EQ, .value = "active"},
-};
-MygramSearchOptions_C options = {0};
-options.struct_size = sizeof(options);
-options.limit = 50;
-options.offset = 20;
-options.filters = filters;
-options.filter_count = 1;
-options.query_mode = MYGRAM_QUERY_BOOLEAN;
+Use `mygramclient_count_with_options` for a count with the same typed clauses. The fields through `query_mode` are mandatory. Pass a `NULL` or empty query in match-all mode.
 
-MygramSearchResultWithHighlights_C* result = NULL;
-if (mygramclient_search_with_options(client, "app_db.articles",
-        "technology OR programming", &options, &result) == 0) {
-    mygramclient_free_search_result_with_highlights(result);
-}
-```
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `struct_size` | `uint32_t` | required | `sizeof(MygramCountOptions_C)`, or the size the caller was built against |
+| `query_mode` | `MygramQueryMode_C` | `MYGRAM_QUERY_LITERAL` | How the query is sent |
+| `and_terms`, `and_count` | `const char* const*`, `size_t` | `NULL`, `0` | Additional required terms and their count |
+| `not_terms`, `not_count` | `const char* const*`, `size_t` | `NULL`, `0` | Excluded terms and their count |
+| `filters`, `filter_count` | `const MygramFilter_C*`, `size_t` | `NULL`, `0` | Filter array and its length |
 
-Use `mygramclient_count_with_options` for a count with the same typed clauses. Zero-initialize `MygramCountOptions_C`, set `struct_size`, and fill `query_mode`, `and_terms`/`and_count`, `not_terms`/`not_count`, and `filters`/`filter_count`. Pass a `NULL` or empty query in match-all mode.
+#### MygramFilter_C
 
-```c
-MygramFilter_C live[] = {
-    {.key = "deleted_at", .op = MYGRAM_FILTER_IS_NULL, .value = NULL},
-};
-MygramCountOptions_C count_options = {0};
-count_options.struct_size = sizeof(count_options);
-count_options.query_mode = MYGRAM_QUERY_MATCH_ALL;
-count_options.filters = live;
-count_options.filter_count = 1;
+| Field | Type | Meaning |
+|-------|------|---------|
+| `key` | `const char*` | Column name |
+| `op` | `MygramFilterOp_C` | Comparison operator |
+| `value` | `const char*` | Comparison value; must be `NULL` or `""` for the null operators |
 
-uint64_t total = 0;
-if (mygramclient_count_with_options(client, "app_db.articles", NULL,
-                                    &count_options, &total) == 0) {
-    printf("%" PRIu64 " live documents\n", total);
-}
-```
+#### Enum values
+
+| C++ | C |
+|-----|---|
+| `FilterOp::kEqual` | `MYGRAM_FILTER_EQ` |
+| `FilterOp::kNotEqual` | `MYGRAM_FILTER_NE` |
+| `FilterOp::kGreaterThan` | `MYGRAM_FILTER_GT` |
+| `FilterOp::kGreaterThanOrEqual` | `MYGRAM_FILTER_GTE` |
+| `FilterOp::kLessThan` | `MYGRAM_FILTER_LT` |
+| `FilterOp::kLessThanOrEqual` | `MYGRAM_FILTER_LTE` |
+| `FilterOp::kIsNull` | `MYGRAM_FILTER_IS_NULL` |
+| `FilterOp::kIsNotNull` | `MYGRAM_FILTER_IS_NOT_NULL` |
+| `QueryMode::kLiteral` | `MYGRAM_QUERY_LITERAL` |
+| `QueryMode::kBoolean` | `MYGRAM_QUERY_BOOLEAN` |
+| `QueryMode::kMatchAll` | `MYGRAM_QUERY_MATCH_ALL` |
+
+The restrictions of each query mode are the same as in C++; violations fail with 7009.
+
+#### MygramClientConfigV2_C
+
+`MygramClientConfigV2_C` is the preferred configuration for new C programs. Defaults apply to a field that is zero (or `NULL` for pointers) or that lies beyond `struct_size`.
+
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `struct_size` | `uint32_t` | required | `sizeof(MygramClientConfigV2_C)`, or the size the caller was built against |
+| `version` | `uint32_t` | required | `MYGRAMCLIENT_CONFIG_V2_VERSION` |
+| `host` | `const char*` | `"127.0.0.1"` | TCP host |
+| `port` | `uint16_t` | `11016` | TCP port |
+| `timeout_ms` | `uint32_t` | `5000` | Deadline for ordinary operations |
+| `recv_buffer_size` | `uint32_t` | `65536` | Receive buffer size |
+| `unix_socket_path` | `const char*` | `NULL` | Connect through a Unix socket; takes precedence over TCP host and port when non-`NULL` |
+| `dump_save_timeout_ms` | `uint32_t` | `300000` | Async `DUMP SAVE` deadline |
+| `max_response_bytes` | `uint64_t` | 64 MiB | Limit for one response frame |
+| `connect_timeout_ms` | `uint32_t` | `0` | Connection deadline; `0` falls back to `timeout_ms` |
+| `dump_load_timeout_ms` | `uint32_t` | `300000` | `DUMP LOAD` deadline |
+| `dump_verify_timeout_ms` | `uint32_t` | `300000` | `DUMP VERIFY` deadline |
+| `optimize_timeout_ms` | `uint32_t` | `300000` | `OPTIMIZE` deadline |
+
+The legacy `MygramClientConfig_C` (used with `mygramclient_create()`) has only `host`, `port`, `timeout_ms`, and `recv_buffer_size`, with the same defaults.
+
+`MygramClientConfigV2_C`, `MygramSearchOptions_C`, and `MygramCountOptions_C` are append-only, size-aware structures within the same shared-library ABI major. Set `struct_size` to the size your caller knows; the library ignores later fields and supplies their defaults.
 
 Use `mygramclient_facet_paged(client, table, column, query, limit, offset, &result)` for a facet page. Its `result->total_count` is the total number of distinct values before pagination; release it with `mygramclient_free_facet_result`.
 
 ### C parsed expression fields
 
-`MygramParsedExpression_C` contains `main_term`, `and_terms` with `and_count`, and `not_terms` with `not_count`. It has no optional-term fields. Use the converter API for expressions containing OR or grouping.
+`MygramParsedExpression_C` has no optional-term fields. Use the converter API for expressions containing OR or grouping.
 
-```c
-typedef struct {
-    char* main_term;
-    char** and_terms;
-    size_t and_count;
-    char** not_terms;
-    size_t not_count;
-} MygramParsedExpression_C;
-```
+| Field | Type | Meaning |
+|-------|------|---------|
+| `main_term` | `char*` | Main search term (the first required term) |
+| `and_terms` | `char**` | Additional required terms |
+| `and_count` | `size_t` | Number of AND terms |
+| `not_terms` | `char**` | Excluded terms |
+| `not_count` | `size_t` | Number of NOT terms |
 
 ### C expression diagnostics
 
@@ -687,16 +820,19 @@ NODE_API_MODULE(mygramdb, Init)
 
 #### ClientConfig
 
-| Field | Default | Description |
-|-------|---------|-------------|
-| `host` | `"127.0.0.1"` | Server hostname |
-| `port` | `11016` | Server port |
-| `timeout_ms` | `5000` | Ordinary operation timeout |
-| `connect_timeout_ms` | `0` | Connect timeout; `0` uses `timeout_ms` |
-| `recv_buffer_size` | `65536` | Receive buffer size; `0` uses the default, and values above 16 MiB are clamped to 16 MiB |
-| `max_response_bytes` | `67108864` (64 MiB) | Maximum response frame; `0` uses the 64 MiB default |
-| `unix_socket_path` | empty | Unix socket path; when set, it takes precedence over TCP |
-| `dump_save_timeout_ms`, `dump_load_timeout_ms`, `dump_verify_timeout_ms`, `optimize_timeout_ms` | `300000` | Operation-specific deadlines in milliseconds; `0` uses `timeout_ms` |
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `host` | `std::string` | `"127.0.0.1"` | Server hostname |
+| `port` | `uint16_t` | `11016` | Server port |
+| `timeout_ms` | `uint32_t` | `5000` | Ordinary operation timeout |
+| `connect_timeout_ms` | `uint32_t` | `0` | Connect timeout; `0` uses `timeout_ms` |
+| `dump_save_timeout_ms` | `uint32_t` | `300000` | Maximum wait for an async `DUMP SAVE`; `0` uses `timeout_ms` |
+| `dump_load_timeout_ms` | `uint32_t` | `300000` | `DUMP LOAD` timeout; `0` uses `timeout_ms` |
+| `dump_verify_timeout_ms` | `uint32_t` | `300000` | `DUMP VERIFY` timeout; `0` uses `timeout_ms` |
+| `optimize_timeout_ms` | `uint32_t` | `300000` | `OPTIMIZE` timeout; `0` uses `timeout_ms` |
+| `recv_buffer_size` | `uint32_t` | `65536` | Receive buffer size; `0` uses the default, and values above 16 MiB are clamped to 16 MiB |
+| `max_response_bytes` | `uint64_t` | `67108864` (64 MiB) | Maximum response frame; `0` uses the 64 MiB default |
+| `unix_socket_path` | `std::string` | empty | Unix socket path; when set, it takes precedence over TCP |
 
 #### SearchResponse
 - `results` - Vector of SearchResult for the current `LIMIT`/`OFFSET` page

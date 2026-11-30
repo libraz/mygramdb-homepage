@@ -61,14 +61,29 @@ The shared library is `VERSION 2.1.0` with soname 2. Programs built against an e
 - The web-syntax converter treats a whole-word `or` as `OR`, quotes literal words such as `order` and terms with apostrophes, and turns a minus inside a group into `NOT`. Each phrase and OR group is emitted once, so pass the output directly to the raw search method.
 - The converter groups an expression the way the server does. Implicit AND binds tighter than `OR`, so `a OR b c` converts to `(a OR b c)`, the same as its parenthesized form. A negated group excludes the whole group: `x +(a -(b OR c))` converts to `x AND (a NOT (b OR c))`. A word that only begins with `OR`, such as `OR-tools`, stays a term, and `+` or `-` directly beside a top-level `OR` (`+a OR b`) is rejected as a missing operand.
 - A search response carries the current page of results and the total number of matches before `limit`/`offset`.
-- FACET results are paginated as well. Each value's `count` is the number of matching documents for that value, and `totalCount` / `total_count` / `TotalCount` is the number of distinct values before pagination. Values with equal counts keep a stable order across pages.
+- FACET results are paginated as well. Each value's `count` is the number of matching documents for that value, and the facet total count is the number of distinct values before pagination. Values with equal counts keep a stable order across pages.
 - BM25 scoring, highlighting, fuzzy search, and facets depend on the server-side table configuration.
 - Runtime variables and `SYNC` are TCP commands that the client libraries expose.
+
+### Naming by Client
+
+The three clients expose the same features under language-specific names.
+
+| | Node.js | Python | Go |
+|---|---------|--------|----|
+| Call style | async (`await`) | `asyncio` | blocking calls; `...Context` variants take a `context.Context` |
+| Simple search | `search()` | `search()` | `Search()` |
+| Raw boolean search | `searchRaw()` | `search_raw()` | `SearchRaw()` |
+| Total count (search, FACET) | `totalCount` | `total_count` | `TotalCount` |
+| Match-all mode | `queryMode: 'matchAll'` | `QueryMode.MATCH_ALL` | `QueryMatchAll` |
+| Admin token option | `adminToken` | `admin_token` | `AdminToken` |
+| Readiness reason in `INFO` | `readinessReason` | `readiness_reason` | `ServerInfo.ReadinessReason` |
+| Group flags of a parsed expression | `requiredIsGroup`, `excludedIsGroup` | `required_is_group`, `excluded_is_group` | `RequiredIsGroup`, `ExcludedIsGroup` |
 
 ::: warning Administrative commands require authentication
 `CONFIG`, `SET` / `SHOW VARIABLES`, `DUMP`, `REPLICATION`, `SYNC`, `OPTIMIZE`, `DEBUG`, and `CACHE` require authentication only when the server has a non-empty `api.admin_token`. `search`, `count`, `get`, `facet`, and `INFO` work without authentication. When `api.admin_token` is set, `INFO` omits its replication section until the connection completes `AUTH`.
 
-To have the client send `AUTH` on each new connection, including automatic reconnects, configure `adminToken` (Node.js), `admin_token` (Python), or `AdminToken` (Go). An `AUTH` sent by hand with `sendCommand()` or `send_command()` applies only to that connection, so use the SDK option when reconnects must keep admin access.
+To have the client send `AUTH` on each new connection, including automatic reconnects, set the admin token option listed in [Naming by Client](#naming-by-client). An `AUTH` sent by hand with `sendCommand()` or `send_command()` applies only to that connection, so use the SDK option when reconnects must keep admin access.
 :::
 
 ## Install
@@ -314,17 +329,21 @@ fmt.Println(unpublished.Count)
 
 In match-all mode the query must be the empty string, and `AND` terms still act as search terms. The clients refuse highlight, fuzzy, and sorting by `_score` in this mode before sending, because each needs search text. Outside match-all mode they also refuse a query that is empty or made only of Unicode whitespace, since a v1.14.0 server would answer it with every row.
 
-The server reports why it is not ready in the `INFO` readiness reason (v1.13.0 or later). The same releases expose it as `readinessReason` (Node.js), `readiness_reason` (Python), and `ServerInfo.ReadinessReason` (Go).
+The server reports why it is not ready in the `INFO` readiness reason (v1.13.0 or later). The same releases expose it on the server info result (see [Naming by Client](#naming-by-client)).
 
 Node.js 1.8.0 also fixes `facet()` with a `query`, which used to send a `QUERY` keyword the server does not have.
 
 ## Advanced Search and Administration
 
-The examples below add BM25 ranking, HIGHLIGHT, FACET, runtime variables, and `SYNC`. The Node.js and Go examples also show FUZZY, and the Python example combines everything in one program.
+The examples below add BM25 ranking, HIGHLIGHT, FACET, runtime variables, and `SYNC`.
 
-### Node.js / TypeScript
+### Ranking, Highlighting, Fuzzy Search, and Facets
 
-```ts
+Sort by `_score` for BM25 ranking, pass highlight options to receive snippets, and call the facet method to count documents per column value. The Node.js and Go tabs also show FUZZY. The Python tab shows highlighting and facets.
+
+::: code-group
+
+```ts [Node.js]
 const ranked = await client.search('articles', 'machine learning', {
   sortColumn: '_score',
   sortDesc: true,
@@ -355,40 +374,12 @@ const facets = await client.facet('articles', 'category', {
 })
 ```
 
-```ts
-const adminToken = process.env.MYGRAM_API_ADMIN_TOKEN
-const adminClient = createMygramClient({
-  host: 'localhost',
-  port: 11016,
-  ...(adminToken ? { adminToken } : {})
-})
-await adminClient.connect()
-
-await adminClient.setVariable('logging.level', 'info')
-console.log(await adminClient.showVariables('logging%'))
-
-await adminClient.sync('app_db.articles')
-console.log(await adminClient.syncStatus())
-await adminClient.syncStop('app_db.articles')
-adminClient.disconnect()
-```
-
-Set `MYGRAM_API_ADMIN_TOKEN` when the server has `api.admin_token` configured. The client authenticates during `connect()` and on subsequent reconnects.
-
-### Python
-
-```python
+```python [Python]
 import asyncio
-import os
 from mygramdb_client import ClientConfig, FacetOptions, MygramClient, SearchOptions
 
 async def main():
-    config = ClientConfig(
-        host='localhost',
-        port=11016,
-        admin_token=os.environ.get('MYGRAM_API_ADMIN_TOKEN', ''),
-    )
-    async with MygramClient(config) as client:
+    async with MygramClient(ClientConfig(host='localhost', port=11016)) as client:
         res = await client.search_with_highlights(
             'articles',
             'golang',
@@ -401,21 +392,10 @@ async def main():
             FacetOptions(query='machine learning', filters={'status': '1'}, limit=10),
         )
 
-        await client.set_variable('logging.level', 'info')
-        print(await client.show_variables('logging%'))
-
-        await client.sync('app_db.articles')
-        print(await client.sync_status())
-        await client.sync_stop('app_db.articles')
-
 asyncio.run(main())
 ```
 
-Set `MYGRAM_API_ADMIN_TOKEN` when the server has `api.admin_token` configured. `ClientConfig` makes the client authenticate when it connects and after a transparent reconnect.
-
-### Go
-
-```go
+```go [Go]
 ranked, _ := client.Search("articles", "machine learning", mygram.SearchOptions{
 	SortColumn: "_score",
 	SortDesc:   true,
@@ -452,7 +432,55 @@ facets, _ := client.Facet("articles", "category", mygram.FacetOptions{
 fmt.Println(facets.Results)
 ```
 
-```go
+:::
+
+### Runtime Variables and SYNC
+
+Set a runtime variable, read variables by pattern, then start, inspect, and stop a `SYNC`. Set `MYGRAM_API_ADMIN_TOKEN` when the server has `api.admin_token` configured. Each client authenticates when it connects and again on every reconnect.
+
+::: code-group
+
+```ts [Node.js]
+const adminToken = process.env.MYGRAM_API_ADMIN_TOKEN
+const adminClient = createMygramClient({
+  host: 'localhost',
+  port: 11016,
+  ...(adminToken ? { adminToken } : {})
+})
+await adminClient.connect()
+
+await adminClient.setVariable('logging.level', 'info')
+console.log(await adminClient.showVariables('logging%'))
+
+await adminClient.sync('app_db.articles')
+console.log(await adminClient.syncStatus())
+await adminClient.syncStop('app_db.articles')
+adminClient.disconnect()
+```
+
+```python [Python]
+import asyncio
+import os
+from mygramdb_client import ClientConfig, MygramClient
+
+async def main():
+    config = ClientConfig(
+        host='localhost',
+        port=11016,
+        admin_token=os.environ.get('MYGRAM_API_ADMIN_TOKEN', ''),
+    )
+    async with MygramClient(config) as client:
+        await client.set_variable('logging.level', 'info')
+        print(await client.show_variables('logging%'))
+
+        await client.sync('app_db.articles')
+        print(await client.sync_status())
+        await client.sync_stop('app_db.articles')
+
+asyncio.run(main())
+```
+
+```go [Go]
 package main
 
 import (
@@ -498,7 +526,7 @@ func main() {
 }
 ```
 
-Set `MYGRAM_API_ADMIN_TOKEN` when the server has `api.admin_token` configured. `ClientConfig.AdminToken` is sent on every connection, including reconnects.
+:::
 
 ::: tip Go concurrency
 The Go client is designed for concurrent use. Use the `context.Context` variants such as `SearchContext`, `SearchRawContext`, and `SyncContext` when you need request-scoped cancellation or deadlines.
