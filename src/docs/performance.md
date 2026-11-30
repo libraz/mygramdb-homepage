@@ -39,7 +39,32 @@ Several implementation choices limit work and lock duration for large queries an
 - Cache invalidation has separate reverse indexes for n-gram, filter, and text-sensitive dependencies. LRU maintenance resumes from a bounded slice on each tick instead of sweeping the full cache under one exclusive lock.
 - Per-table statistics are aggregated into a bounded snapshot for `INFO`, `/metrics`, and Prometheus, rather than locking every table while formatting each scrape.
 
+**Queries without search text.** `SEARCH` and `COUNT` without search text skip the text search and verification steps, so `COUNT` without search text is not a search-pipeline run. Pages in the default order, or `SORT` on the primary key, are built by sorting only the matches whose document IDs are out of primary-key order, so the cost does not grow with the offset. Filter evaluation runs equality, `IS NULL` and `IS NOT NULL` conditions on the filter index's bitmaps first, then applies range conditions to the surviving candidates. These queries bypass the query cache.
+
+Measured by the in-process benchmark `tests/server/list_query_benchmark_test.cpp` on a Release build with 2,000,000 synthetic rows, run alone on an Apple M5 Max, minimum of 5 runs:
+
+| Query | Time |
+| --- | --- |
+| `COUNT` without search text or filters | 0.02 ms |
+| `SEARCH` pages in primary-key order without search text, three measured filter shapes, any offset | 0.1–0.5 ms |
+| An equality condition narrowing to a few thousand rows or fewer, followed by a range condition | about 0.1 ms or less (0.006–0.1 ms at 211 and 3,870 candidates) |
+| A range covering about half of a high-cardinality column, with 4096 or more candidates remaining | about 25 ms |
+
+The benchmark drives the search pipeline in process, so these figures exclude network, protocol parsing, and response formatting. They are not comparable with the end-to-end latencies on the [benchmark page](/benchmarks).
+
 ## Optimization Tips
+
+The settings below change latency or memory. Defaults are the values used when a key is omitted.
+
+| Setting | Default | Effect on latency and memory | When to change it |
+| --- | --- | --- | --- |
+| `tables[].ngram_size` | `2` | Sets the indexed vocabulary and candidate selectivity for kana, ASCII, and other non-ideographic text | Only after measuring build time, memory, and query latency on your data |
+| `tables[].kanji_ngram_size` | effective `ngram_size` | Same, for CJK ideographs only | When CJK query patterns favor a different size, for example `1` |
+| `memory.verify_text` | `off` | `ascii` or `all` adds a substring check per eligible candidate and removes N-gram false positives; text-storage memory is the same in every mode | When result counts must exclude N-gram false positives |
+| `memory.roaring_threshold` | `0.18` | Density at which `OPTIMIZE` stores a posting list as a Roaring bitmap; the memory effect depends on posting-list density | After testing a different value with `OPTIMIZE` on your data |
+| `memory.hard_limit_mb`, `memory.soft_target_mb` | `8192`, `4096` | None; reserved fields that do not limit process memory | Set the limit at the container or service level instead |
+| `tables[].filters` | none | Lets queries narrow candidates on filter columns before sorting and paging | When queries regularly restrict by status, category, or similar columns |
+| `cache.enabled` | `true` | Cache hits return stored results; the published benchmark runs with the cache disabled | Disable it when measuring uncached latency |
 
 ### 1. Choose Appropriate ngram_size
 
@@ -50,10 +75,7 @@ tables:
     kanji_ngram_size: 1    # Size for CJK ideographs; tune for your data
 ```
 
-**Recommendations:**
-- **Bigram (2)** is the default for ASCII text and CJK ideographs.
-- **Unigram (1)** can be useful for CJK ideographs, depending on query patterns and data.
-- **Trigram (3)** changes the indexed vocabulary and candidate selectivity. Its effect on build time, memory, and query latency depends on the workload; measure before changing the defaults.
+A larger size such as trigram (3) changes the indexed vocabulary and candidate selectivity. Its effect on build time, memory, and query latency depends on the workload; measure before changing the defaults.
 
 ### 2. Verify N-gram candidates with verify_text
 
@@ -64,6 +86,8 @@ memory:
 
 With `verify_text: all`, MygramDB checks each eligible candidate for a normalized substring match. This removes N-gram false positives for that matching rule; it does not make every query equivalent to MySQL FULLTEXT. The tested benchmark queries returned the same counts as MySQL FULLTEXT. Normalized text remains stored in every mode, so `off` does not reduce text-storage memory.
 
+<DocDiagram name="verify-text" alt="verify_text checks candidate documents from n-gram intersection against stored normalized text and removes false positives before results are returned." />
+
 ### 3. Memory Configuration
 
 ```yaml
@@ -72,10 +96,6 @@ memory:
   soft_target_mb: 8192      # Reserved / not yet enforced
   roaring_threshold: 0.18   # Density threshold used by OPTIMIZE
 ```
-
-**Recommendations:**
-- Treat `hard_limit_mb` and `soft_target_mb` as reserved compatibility fields; they do not enforce process memory limits today.
-- Start with the default `roaring_threshold` (0.18). Test changes with `OPTIMIZE` and your own data; the memory effect depends on posting-list density.
 
 ::: warning Enforce memory limits at the OS level
 `hard_limit_mb` is not a hard process memory cap today. When running under Docker, systemd, or Kubernetes, set the container or service memory limit as well, and monitor it.
@@ -100,7 +120,20 @@ SEARCH articles tech FILTER status=1 FILTER category_id=5 LIMIT 100
 
 ### 5. Optimize Query Patterns
 
-`SEARCH table term SORT id LIMIT 100` sorts by an `id` primary key when that is the configured key. `SEARCH table term1 AND term2` intersects candidates from both terms. `COUNT table term` returns a count without a page of IDs, but still runs the search pipeline, including text verification when enabled. A large `LIMIT` returns more IDs and can increase response work. Measure these patterns with your own data rather than assuming a fixed speed ranking.
+Each stage of the pipeline narrows the candidate set before sorting and paging:
+
+<DocDiagram name="query-pipeline" alt="A query is parsed to an AST, n-gram lookup produces candidates (or every indexed row when there is no search text), AND intersection, NOT exclusion, and FILTER application shrink the candidate set in that order, then SORT uses partial sort only when LIMIT plus OFFSET is less than half of the result set. OFFSET and LIMIT are applied last before results are returned." />
+
+| Query shape | Cost driver |
+| --- | --- |
+| `SEARCH table term LIMIT 100` | Candidates from the term's posting lists; with `verify_text` enabled, a text check per eligible candidate |
+| `SEARCH table term1 AND term2` | Intersection of the candidates from both terms |
+| `SEARCH table term SORT id LIMIT 100` | Sorting by the `id` primary key when that is the configured key |
+| `COUNT table term` | The full search pipeline, including text verification when enabled; no page of IDs is returned |
+| A large `LIMIT` | More IDs returned and more response work |
+| `SEARCH` or `COUNT` without search text | Filter evaluation over every indexed row; no text search or verification ([Current Execution Paths](#current-execution-paths)) |
+
+Measure these patterns with your own data rather than assuming a fixed speed ranking.
 
 **Queries without search text.** `SEARCH` and `COUNT` accept a command with no search text. The query covers every indexed row, narrowed by `FILTER` conditions, and the index serves it directly:
 
@@ -108,19 +141,6 @@ SEARCH articles tech FILTER status=1 FILTER category_id=5 LIMIT 100
 SEARCH articles FILTER status=1 FILTER deleted_at IS NULL LIMIT 20 OFFSET 40
 COUNT articles FILTER status=1 FILTER category_id>=5
 ```
-
-These queries skip the text search and verification steps, so `COUNT` without search text is not a search-pipeline run. Pages in the default order, or `SORT` on the primary key, are built by sorting only the matches whose document IDs are out of primary-key order, so the cost does not grow with the offset. Filter evaluation runs equality, `IS NULL` and `IS NOT NULL` conditions on the filter index's bitmaps first, then applies range conditions to the surviving candidates. These queries bypass the query cache.
-
-Measured by the in-process benchmark `tests/server/list_query_benchmark_test.cpp` on a Release build with 2,000,000 synthetic rows, run alone on an Apple M5 Max, minimum of 5 runs:
-
-| Query | Time |
-| --- | --- |
-| `COUNT` without search text or filters | 0.02 ms |
-| `SEARCH` pages in primary-key order without search text, three measured filter shapes, any offset | 0.1–0.5 ms |
-| An equality condition narrowing to a few thousand rows or fewer, followed by a range condition | about 0.1 ms or less (0.006–0.1 ms at 211 and 3,870 candidates) |
-| A range covering about half of a high-cardinality column, with 4096 or more candidates remaining | about 25 ms |
-
-The benchmark drives the search pipeline in process, so these figures exclude network, protocol parsing, and response formatting. They are not comparable with the end-to-end latencies on the [benchmark page](/benchmarks).
 
 ### 6. Use OPTIMIZE Command
 
@@ -138,10 +158,17 @@ This can convert dense delta-encoded posting lists to Roaring bitmaps. The memor
 
 **Sizing reference:** The [published v{{ benchmark.run.mygramdbVersion }} benchmark](/benchmarks) used ~{{ VERIFY_ALL_PER_MILLION_GB }}GB of resident memory per million documents with `verify_text: all`. Current builds also retain normalized text with `verify_text: off` for highlighting, so that setting is not an index-only memory mode. Measure RSS with your dataset and add headroom.
 
+Resident memory per table covers the n-gram index and its posting lists, plus the document store's primary keys, filter values, and normalized text. The query cache is shared across tables and bounded by `cache.max_memory_mb` (default `32`):
+
+<DocDiagram name="memory-layout" alt="Per table, the index holds an n-gram map and posting lists, and the document store holds primary keys, filter columns, and normalized text; a shared cache holds query results and an n-gram reverse index." />
+
 **Planning examples (`verify_text: all`):**
-- 1M documents: plan for at least 4GB RAM; 8GB leaves more room for growth
-- 10M documents: plan for at least 32GB RAM; 48GB leaves more room for growth
-- 100M documents: evaluate application-managed partitions across instances
+
+| Documents | Plan for at least | Room for growth |
+| --- | --- | --- |
+| 1M | 4GB RAM | 8GB RAM |
+| 10M | 32GB RAM | 48GB RAM |
+| 100M | Evaluate application-managed partitions across instances | |
 
 These are rough estimates based on the benchmark dataset, not guarantees. Document length, filters, and index structure change memory use. Measure representative data and allow headroom.
 
