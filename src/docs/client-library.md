@@ -219,7 +219,7 @@ if (result) {
 }
 ```
 
-The term-vector overload takes `and_terms`, `not_terms`, and equality filters. For comparison filters, `IS NULL` filters, or match-all counting, pass a `CountOptions`, which has the `query_mode`, `and_terms`, `not_terms`, and `filters` fields of `SearchOptions`. `Count(table, query, {})` still selects the term-vector overload.
+The term-vector overload takes `and_terms`, `not_terms`, and equality filters. For comparison filters, `IS NULL` filters, or match-all counting, pass a `CountOptions`, which has the `query_mode`, `and_terms`, `not_terms`, and `filters` fields of `SearchOptions`. The options overload accepts only a `CountOptions` argument, so `Count(table, query, {})` still selects the term-vector overload.
 
 ```cpp
 CountOptions count_options;

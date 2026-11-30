@@ -223,7 +223,7 @@ if (result) {
 }
 ```
 
-語ベクターを受け取るオーバーロードで指定できるのは、`and_terms`、`not_terms`、等価フィルタです。比較フィルタ、`IS NULL` フィルタ、match-all のカウントには `CountOptions` を渡します。フィールドは `SearchOptions` と同じ `query_mode`、`and_terms`、`not_terms`、`filters` です。`Count(table, query, {})` は引き続き語ベクターのオーバーロードを選びます。
+語ベクターを受け取るオーバーロードで指定できるのは、`and_terms`、`not_terms`、等価フィルタです。比較フィルタ、`IS NULL` フィルタ、match-all のカウントには `CountOptions` を渡します。フィールドは `SearchOptions` と同じ `query_mode`、`and_terms`、`not_terms`、`filters` です。options のオーバーロードは `CountOptions` 型の引数だけを受け付けるので、`Count(table, query, {})` は引き続き語ベクターのオーバーロードを選びます。
 
 ```cpp
 CountOptions count_options;
