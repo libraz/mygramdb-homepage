@@ -770,6 +770,7 @@ MIT ライセンス（[LICENSE](https://github.com/libraz/mygram-db/blob/main/LI
 
 ## 関連項目
 
-- [プロトコルリファレンス](/ja/docs/protocol) - TCP コマンドリファレンス
+- [プロトコルリファレンス](/ja/docs/protocol) - TCP のクエリコマンド
+- [管理コマンド](/ja/docs/admin-commands) - TCP の管理コマンド
 - [クエリ構文ガイド](/ja/docs/query-syntax) - 検索クエリ文法
 - [HTTP API ガイド](/ja/docs/http-api) - RESTful JSON API

@@ -368,6 +368,7 @@ export default defineConfigWithTheme<ThemeConfig>({
               text: 'リファレンス',
               items: [
                 { text: 'プロトコル', link: '/ja/docs/protocol' },
+                { text: '管理コマンド', link: '/ja/docs/admin-commands' },
                 { text: 'HTTP API', link: '/ja/docs/http-api' },
                 { text: 'クエリ構文', link: '/ja/docs/query-syntax' },
                 { text: 'SYNC コマンド', link: '/ja/docs/sync-command' },
@@ -449,6 +450,7 @@ export default defineConfigWithTheme<ThemeConfig>({
           text: 'Reference',
           items: [
             { text: 'Protocol', link: '/docs/protocol' },
+            { text: 'Administrative Commands', link: '/docs/admin-commands' },
             { text: 'HTTP API', link: '/docs/http-api' },
             { text: 'Query Syntax', link: '/docs/query-syntax' },
             { text: 'SYNC Command', link: '/docs/sync-command' },

@@ -763,6 +763,7 @@ MIT License (see the [LICENSE](https://github.com/libraz/mygram-db/blob/main/LIC
 
 ## See Also
 
-- [Protocol Reference](/docs/protocol) - TCP command reference
+- [Protocol Reference](/docs/protocol) - TCP query commands
+- [Administrative Commands](/docs/admin-commands) - TCP administrative commands
 - [Query Syntax Guide](/docs/query-syntax) - Search query grammar
 - [HTTP API Guide](/docs/http-api) - RESTful JSON API
