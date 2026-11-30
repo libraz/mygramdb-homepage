@@ -8,6 +8,7 @@ head:
 ---
 
 <script setup>
+import benchmark from '../data/benchmark'
 import { VERIFY_ALL_PER_MILLION_GB } from '../data/memory'
 </script>
 
@@ -23,7 +24,7 @@ The benchmark tables, charts, environment, and measured memory use are rendered 
 
 ## Performance Analysis
 
-The published MySQL run had a 99.9989% InnoDB buffer-pool hit ratio, so its measured latency cannot be explained by a physical disk read on every query. MygramDB keeps its search index in memory and stores document IDs in posting lists. The measured difference depends on the query, data, sorting, memory, and concurrency; use the benchmark conditions above when comparing another deployment.
+The published MySQL run had a {{ benchmark.baseline.bufferPoolHitRatioPct }}% InnoDB buffer-pool hit ratio, so its measured latency cannot be explained by a physical disk read on every query. MygramDB keeps its search index in memory and stores document IDs in posting lists. The measured difference depends on the query, data, sorting, memory, and concurrency; use the benchmark conditions above when comparing another deployment.
 
 ## Performance Characteristics
 
@@ -101,6 +102,26 @@ SEARCH articles tech FILTER status=1 FILTER category_id=5 LIMIT 100
 
 `SEARCH table term SORT id LIMIT 100` sorts by an `id` primary key when that is the configured key. `SEARCH table term1 AND term2` intersects candidates from both terms. `COUNT table term` returns a count without a page of IDs, but still runs the search pipeline, including text verification when enabled. A large `LIMIT` returns more IDs and can increase response work. Measure these patterns with your own data rather than assuming a fixed speed ranking.
 
+**Queries without search text.** `SEARCH` and `COUNT` accept a command with no search text. The query covers every indexed row, narrowed by `FILTER` conditions, and the index serves it directly:
+
+```mygram
+SEARCH articles FILTER status=1 FILTER deleted_at IS NULL LIMIT 20 OFFSET 40
+COUNT articles FILTER status=1 FILTER category_id>=5
+```
+
+These queries skip the text search and verification steps, so `COUNT` without search text is not a search-pipeline run. Pages in the default order, or `SORT` on the primary key, are built by sorting only the matches whose document IDs are out of primary-key order, so the cost does not grow with the offset. Filter evaluation runs equality, `IS NULL` and `IS NOT NULL` conditions on the filter index's bitmaps first, then applies range conditions to the surviving candidates. These queries bypass the query cache.
+
+Measured by the in-process benchmark `tests/server/list_query_benchmark_test.cpp` on a Release build with 2,000,000 synthetic rows, run alone on an Apple M5 Max, minimum of 5 runs:
+
+| Query | Time |
+| --- | --- |
+| `COUNT` without search text or filters | 0.02 ms |
+| `SEARCH` pages in primary-key order without search text, three measured filter shapes, any offset | 0.1–0.5 ms |
+| An equality condition narrowing to a few thousand rows or fewer, followed by a range condition | about 0.1 ms or less (0.006–0.1 ms at 211 and 3,870 candidates) |
+| A range covering about half of a high-cardinality column, with 4096 or more candidates remaining | about 25 ms |
+
+The benchmark drives the search pipeline in process, so these figures exclude network, protocol parsing, and response formatting. They are not comparable with the end-to-end latencies on the [benchmark page](/benchmarks).
+
 ### 6. Use OPTIMIZE Command
 
 Run `OPTIMIZE` to rebuild posting-list representations using their current density:
@@ -109,13 +130,13 @@ Run `OPTIMIZE` to rebuild posting-list representations using their current densi
 OPTIMIZE
 ```
 
-This can convert dense delta-encoded posting lists to Roaring bitmaps. The memory change depends on the data. Allow roughly 2.1 times the index size as free memory before running `OPTIMIZE`; the command rejects a run when its admission estimate exceeds available memory.
+This can convert dense delta-encoded posting lists to Roaring bitmaps. The memory change depends on the data. Allow about 2.3 times the index size as free memory before running `OPTIMIZE`: the resident index, the rebuilt copy, 10% overhead, and a term snapshot, with a further 10% safety margin. The command rejects a run when this estimate exceeds available memory.
 
 ## Production Deployment Recommendations
 
 ### 1. Memory Sizing
 
-**Sizing reference:** The [published v1.10.0 benchmark](/benchmarks) used ~{{ VERIFY_ALL_PER_MILLION_GB }}GB of resident memory per million documents with `verify_text: all`. Current builds also retain normalized text with `verify_text: off` for highlighting, so that setting is not an index-only memory mode. Measure RSS with your dataset and add headroom.
+**Sizing reference:** The [published v{{ benchmark.run.mygramdbVersion }} benchmark](/benchmarks) used ~{{ VERIFY_ALL_PER_MILLION_GB }}GB of resident memory per million documents with `verify_text: all`. Current builds also retain normalized text with `verify_text: off` for highlighting, so that setting is not an index-only memory mode. Measure RSS with your dataset and add headroom.
 
 **Planning examples (`verify_text: all`):**
 - 1M documents: plan for at least 4GB RAM; 8GB leaves more room for growth
@@ -145,6 +166,9 @@ INFO
 | `total_requests` | Total queries processed |
 | `connected_clients` | Current active connections |
 | `uptime_seconds` | Server uptime in seconds |
+| `readiness` | `ready` or `not_ready`; the same verdict as `GET /health/ready` |
+| `data_initialized` | `true` once every configured table has its initial data |
+| `readiness_reason` | Present only when `readiness` is `not_ready`; for example `Initial load is in progress` |
 
 ### 4. Backup Strategy
 
@@ -190,7 +214,7 @@ These filenames resolve under `dump.dir`; paths outside it are refused. The cron
    ```mygram
    OPTIMIZE
    ```
-   Can convert dense posting lists to Roaring bitmaps. Check available memory first: `OPTIMIZE` needs roughly 2.1 times the index size free during rebuilding.
+   Can convert dense posting lists to Roaring bitmaps. Check available memory first: `OPTIMIZE` needs about 2.3 times the index size free during rebuilding.
 
 2. **Adjust roaring_threshold:**
    ```yaml

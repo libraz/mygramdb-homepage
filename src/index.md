@@ -44,7 +44,7 @@ features:
   - icon:
       src: /icons/funnel.svg
     title: Fuzzy search & faceted aggregation
-    details: Levenshtein fuzzy matching and filter-column aggregation with document counts.
+    details: Levenshtein fuzzy matching and filter-column aggregation with document counts. Filtered list pages and counts without search text are served from the index.
 ---
 
 ## How it fits
@@ -74,7 +74,7 @@ GRANT SELECT ON mydb.* TO 'repl_user'@'%';
 ```
 
 ::: warning Persist the settings
-`SET GLOBAL` values can reset on restart. In production, keep `log_bin` on and also set `gtid_mode=ON`, `binlog_format=ROW`, `binlog_row_image=FULL` and `binlog_row_metadata=FULL` in `my.cnf` or your managed parameter group. Upgrading an existing deployment? Follow the [upgrade checklist](/docs/upgrade-v1.12) first.
+`SET GLOBAL` values can reset on restart. In production, keep `log_bin` on and also set `gtid_mode=ON`, `binlog_format=ROW`, `binlog_row_image=FULL` and `binlog_row_metadata=FULL` in `my.cnf` or your managed parameter group. Upgrading an existing deployment? Follow the [upgrade checklist](/docs/upgrade-v1.14) first.
 :::
 
 ### Start MygramDB {.qs-step}

@@ -1,8 +1,8 @@
-/** Memory reference from the published v1.10.0 benchmark. Current server startup
+/** Memory reference from the published benchmark. Current server startup
  * retains normalized text even when `verify_text` is off, so historical off-mode
- * measurements cannot be used as a sizing estimate for v1.10.2.
+ * measurements cannot be used as a sizing estimate.
  */
-import benchmark from './benchmark-v1.10.0.json'
+import benchmark from './benchmark'
 
 /** `verify_text: all` in that benchmark, normalized per million documents. */
 export const VERIFY_ALL_PER_MILLION_GB = benchmark.memory.perMillionDocumentsGb

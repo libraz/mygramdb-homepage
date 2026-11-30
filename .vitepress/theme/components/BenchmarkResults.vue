@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useData } from 'vitepress'
 import BenchChart from './BenchChart.vue'
-import benchmark from '../../../src/data/benchmark-v1.10.0.json'
+import benchmark from '../../../src/data/benchmark'
 
 const { lang } = useData()
 const isJa = computed(() => lang.value.startsWith('ja'))

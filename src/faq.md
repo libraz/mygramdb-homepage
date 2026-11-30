@@ -4,6 +4,7 @@ description: Frequently asked questions about MygramDB. Architecture, benchmarks
 ---
 
 <script setup>
+import benchmark from './data/benchmark'
 import { VERIFY_ALL_PER_MILLION_GB, PLANNING_10M_ALL_GB } from './data/memory'
 </script>
 
@@ -17,7 +18,7 @@ GTID, binlog, n-gram, BM25, and Roaring bitmap are all defined in the [Glossary]
 
 ### Why is my MySQL FULLTEXT search so slow?
 
-MySQL FULLTEXT latency depends on the query, data, sorting, buffer-pool state, and concurrency. The [architecture comparison](/why) explains the search paths; the published benchmark used a 99.9989% buffer-pool hit ratio, so per-query disk reads do not explain its measured difference.
+MySQL FULLTEXT latency depends on the query, data, sorting, buffer-pool state, and concurrency. The [architecture comparison](/why) explains the search paths; the published benchmark used a {{ benchmark.baseline.bufferPoolHitRatioPct }}% buffer-pool hit ratio, so per-query disk reads do not explain its measured difference.
 
 **Solution**: MygramDB keeps its search index in memory. See [Benchmarks](/benchmarks) for the current cache-off measurements.
 
@@ -51,7 +52,7 @@ MygramDB reads MySQL or MariaDB binlogs to maintain its search index. For a comp
 
 ### How much memory does MygramDB need?
 
-The [published v1.10.0 benchmark](/benchmarks) measured **~{{ VERIFY_ALL_PER_MILLION_GB }}GB of resident memory per million documents** with `verify_text: all`, including the index, stored text, and process overhead. A linear estimate for 10M similar documents is ~{{ PLANNING_10M_ALL_GB }}GB before headroom. Current builds retain normalized text even with `verify_text: off` because highlighting can be requested at query time. That setting controls post-filtering, so do not use an index-only estimate for it. Measure memory with your own content and leave headroom.
+The [published v{{ benchmark.run.mygramdbVersion }} benchmark](/benchmarks) measured **~{{ VERIFY_ALL_PER_MILLION_GB }}GB of resident memory per million documents** with `verify_text: all`, including the index, stored text, and process overhead. A linear estimate for 10M similar documents is ~{{ PLANNING_10M_ALL_GB }}GB before headroom. Current builds retain normalized text even with `verify_text: off` because highlighting can be requested at query time. That setting controls post-filtering, so do not use an index-only estimate for it. Measure memory with your own content and leave headroom.
 
 ::: warning What happens when memory runs out
 MygramDB is an in-memory engine. If the dataset outgrows available RAM, the OS or container platform can kill the process with an OOM. In production, budget index RAM plus headroom, separately from the disk space used for dumps.
@@ -77,7 +78,7 @@ Yes. Use `SORT _score DESC` to rank results by BM25 relevance. IDF and TF are co
 
 MygramDB does not shard an index across nodes. Multiple full replicas can serve search traffic behind a load balancer, but each holds the whole index and needs its own replication configuration, including a distinct `REPLICATION_SERVER_ID`. Route traffic only to ready instances. If the data does not fit in one node's RAM, partition the source data across separately indexed tables or instances and route or combine queries in the application.
 
-Capacity depends on document size and filters. The published benchmark used about 3.1 GB per million documents with `verify_text: all`; measure your own data and leave room for indexing and maintenance before choosing a node size.
+Capacity depends on document size and filters. The published benchmark used about {{ VERIFY_ALL_PER_MILLION_GB }} GB per million documents with `verify_text: all`; measure your own data and leave room for indexing and maintenance before choosing a node size.
 
 ### Can I search across multiple tables?
 
@@ -172,7 +173,7 @@ Dump settings:
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `dump.interval_sec` | `0` (disabled) | Auto-save interval in seconds. 7200 is recommended for production. |
+| `dump.interval_sec` | `0` (disabled) | Auto-save interval in seconds (0–86400). |
 | `dump.retain` | `3` | Number of dumps to keep. |
 
 ### What happens when memory reaches the hard limit?
@@ -216,10 +217,10 @@ MygramDB exposes health checks and metrics that can be used by a Kubernetes depl
 | Endpoint | Use | Response |
 | --- | --- | --- |
 | `GET /health/live` | Liveness probe | 200 if the process is running. |
-| `GET /health/ready` | Readiness probe | 503 during dump load, table sync, replication unavailability, or a failed startup catch-up after dump restore. 200 when ready. |
+| `GET /health/ready` | Readiness probe | 503 while the initial load is incomplete (in progress, waiting to retry, failed, or not started), during dump load, table sync, replication unavailability, or a failed startup catch-up after dump restore. 200 when ready. The `reason` field names the cause. |
 | `GET /health/detail` | Detailed status | Uptime, index stats, and memory. Replication details require a bearer token when `api.admin_token` is set. |
 
-Prometheus metrics are available at `GET /metrics`. The Docker image runs as a non-root user (UID 1000).
+The Docker image's health check probes `/health/live`, so a container reports healthy while tables are still loading. Gate traffic on `/health/ready`. Prometheus metrics are available at `GET /metrics`. The Docker image runs as a non-root user (UID 1000).
 
 ### What metrics are available?
 
@@ -240,15 +241,15 @@ MygramDB is a separate search service beside an existing MySQL database. Configu
 
 ### What hardware were the benchmarks run on?
 
-Benchmarks were run on 1.1M Wikipedia articles (1M English + 100K Japanese) with MySQL 8.4.11 in Docker. MygramDB ran with `verify_text: all` (normalized-substring verification enabled) and query cache disabled. The Apple M5 Max host (18 cores, 128 GiB) allocated 32 GiB to Docker Desktop (31.29 GiB visible to the containers). Each query was measured over 200 iterations after 5 warmup runs. The tested queries returned the same counts as MySQL FULLTEXT; this does not establish equivalent semantics for all queries. On other hardware and memory limits, absolute latency will differ.
+Benchmarks were run on {{ benchmark.run.datasetRows.toLocaleString() }} rows: {{ benchmark.run.datasetDescription }} with MySQL {{ benchmark.run.mysqlVersion }} in Docker. MygramDB ran with `verify_text: all` (normalized-substring verification enabled) and query cache disabled. The {{ benchmark.run.host }} host ({{ benchmark.run.hostCores }} cores, {{ benchmark.run.hostMemoryGiB }} GiB) allocated {{ benchmark.run.dockerMemoryGiB }} GiB to Docker Desktop ({{ benchmark.run.containerMemoryGiB }} GiB visible to the containers). Each query was measured over {{ benchmark.run.iterations }} iterations after {{ benchmark.run.warmup }} warmup runs. The tested queries returned the same counts as MySQL FULLTEXT; this does not establish equivalent semantics for all queries. On other hardware and memory limits, absolute latency will differ.
 
 ### Were MySQL settings tuned for the benchmark?
 
-Yes. MySQL ran with `innodb_buffer_pool_size` at 8.0 GiB, large enough to hold the FULLTEXT working set — during the run the buffer pool hit ratio was 99.9989% with 7,809 disk reads. The numbers on the [benchmark page](/benchmarks) compare against a warm, adequately sized FULLTEXT index.
+Yes. MySQL ran with `innodb_buffer_pool_size` at {{ benchmark.baseline.innodbBufferPoolGiB.toFixed(1) }} GiB, large enough to hold the FULLTEXT working set — during the run the buffer pool hit ratio was {{ benchmark.baseline.bufferPoolHitRatioPct }}% with {{ benchmark.baseline.diskReadsDuringRun.toLocaleString() }} disk reads. The numbers on the [benchmark page](/benchmarks) compare against a warm, adequately sized FULLTEXT index.
 
 ### Was MySQL tested cold or warm?
 
-Warm. The buffer pool hit ratio during the run was 99.9989%, so MySQL FULLTEXT was reading almost entirely from memory. MygramDB's own query cache was disabled for the same run, so its numbers reflect search-engine work rather than cache hits. Both configurations are recorded on the [benchmark page](/benchmarks).
+Warm. The buffer pool hit ratio during the run was {{ benchmark.baseline.bufferPoolHitRatioPct }}%, so MySQL FULLTEXT was reading almost entirely from memory. MygramDB's own query cache was disabled for the same run, so its numbers reflect search-engine work rather than cache hits. Both configurations are recorded on the [benchmark page](/benchmarks).
 
 ### Why not benchmark against Elasticsearch with real numbers?
 

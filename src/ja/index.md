@@ -44,7 +44,7 @@ features:
   - icon:
       src: /icons/funnel.svg
     title: あいまい検索・ファセット集計
-    details: Levenshtein 編集距離によるあいまい検索と、フィルタカラムの値ごとの件数を返すファセット集計に対応します。
+    details: Levenshtein 編集距離によるあいまい検索と、フィルタカラムの値ごとの件数を返すファセット集計に対応します。検索テキストなしのフィルタ付き一覧ページと件数も、インデックスから返します。
 ---
 
 ## 構成
@@ -74,7 +74,7 @@ GRANT SELECT ON mydb.* TO 'repl_user'@'%';
 ```
 
 ::: warning 設定を永続化する
-`SET GLOBAL` の値は再起動で戻る場合があります。本番では `log_bin` を有効のまま（MySQL のデフォルト）にし、`gtid_mode=ON`、`binlog_format=ROW`、`binlog_row_image=FULL`、`binlog_row_metadata=FULL` を `my.cnf` などの永続設定にも書いてください。既存環境を更新する場合は、先に[アップグレード手順](/ja/docs/upgrade-v1.12)を確認してください。
+`SET GLOBAL` の値は再起動で戻る場合があります。本番では `log_bin` を有効のまま（MySQL のデフォルト）にし、`gtid_mode=ON`、`binlog_format=ROW`、`binlog_row_image=FULL`、`binlog_row_metadata=FULL` を `my.cnf` などの永続設定にも書いてください。既存環境を更新する場合は、先に[アップグレード手順](/ja/docs/upgrade-v1.14)を確認してください。
 :::
 
 ### MygramDB を起動する {.qs-step}

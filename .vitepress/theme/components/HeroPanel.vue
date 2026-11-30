@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useData } from 'vitepress'
-import benchmark from '../../../src/data/benchmark-v1.10.0.json'
+import benchmark from '../../../src/data/benchmark'
 
 /**
  * Hero "instrument readout" — a quiet, static latency comparison panel.

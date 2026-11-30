@@ -40,6 +40,7 @@ MygramDB は「既に MySQL/MariaDB に正本データがあり、検索だけ�
 - クラスタ管理なし
 - 言語に依存しない N-gram トークナイズで、マルチバイトの UTF-8 を標準で扱える（ICU NFKC 正規化）
 - BM25 関連度スコア・ハイライト・あいまい検索・ファセット集計・同義語展開に対応
+- 検索テキストなしのフィルタ付き一覧ページと件数を、インデックスから返せる
 
 **注意点:**
 - 分散検索はできない
@@ -87,6 +88,10 @@ MygramDB では、アプリケーションが検索用データを別途送り�
 2. MygramDB を横に立てる
 3. 検索だけ MygramDB に向ける
 4. 書き込みは MySQL のまま
+
+::: warning HTTP ルートは v1.7.0 で変更されました
+v1.7.0 以降の HTTP API は `/tables/{identity}/search` を使います。従来の `/{table}/search` 形式は削除されました。移行する前に[v1.7 へのアップグレード](/ja/docs/migration-v1.7)を確認してください。
+:::
 
 [Docker デプロイガイド](/ja/docs/docker-deployment)に沿って MySQL の接続先、認証情報、バインドアドレス、ネットワークの許可リストを設定してください。初期インデックスは `SYNC` を実行するか `replication.auto_initial_snapshot` を有効にして構築し、その後で検索を MygramDB の TCP または HTTP API へ送ります。
 

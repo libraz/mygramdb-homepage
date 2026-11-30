@@ -7,13 +7,17 @@ head:
       content: MySQL FULLTEXT 遅い, MySQL 全文検索 遅い, MySQL FULLTEXT 高速化, MySQL 検索 パフォーマンス
 ---
 
+<script setup>
+import benchmark from '../data/benchmark'
+</script>
+
 # MySQL FULLTEXT が遅い理由
 
 MySQL FULLTEXT の性能はクエリ、データ、メモリ、同時実行数に左右されます。公開ベンチマークでは、同じデータセットで MygramDB と比較しています。
 
 ## 何が問題なのか
 
-MySQL は SQL の実行経路と InnoDB バッファプールを通して FULLTEXT クエリを処理します。MygramDB は別の検索インデックスをメモリに保持します。計測時の MySQL のバッファプールヒット率は 99.9989% でした。このベンチマークでは、クエリのたびにディスクを読んでいたわけではありません。
+MySQL は SQL の実行経路と InnoDB バッファプールを通して FULLTEXT クエリを処理します。MygramDB は別の検索インデックスをメモリに保持します。計測時の MySQL のバッファプールヒット率は {{ benchmark.baseline.bufferPoolHitRatioPct }}% でした。このベンチマークでは、クエリのたびにディスクを読んでいたわけではありません。
 
 <DocDiagram name="query-path-comparison" alt="MySQL はバッファプールと SQL 実行経路を通して FULLTEXT を検索し、MygramDB はメモリ上の適応的なポスティングリストを検索して必要に応じて候補テキストを照合する比較図" />
 
@@ -48,6 +52,10 @@ MygramDB は検索用に別の実行経路を提供します。
 ### SIMD 命令で高速化
 
 ビルドと CPU が対応する場合、Roaring ビットマップ演算は SIMD 命令を使用できます。
+
+### 検索テキストなしの一覧と件数
+
+`SEARCH` と `COUNT` は検索テキストを省略できます。フィルタ付きの一覧ページや件数は、MySQL へ問い合わせず、インデックスから返します。
 
 ### MySQL / MariaDB の binlog に追従
 

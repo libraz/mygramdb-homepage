@@ -43,7 +43,15 @@ The delay between a change committed in MySQL and the same change becoming searc
 
 ### Initial snapshot
 
-The first read of existing MySQL rows that builds a MygramDB index. Start it explicitly with `SYNC <table>` in the usual setup. It is a read from MySQL, not a file; see [Snapshot and dump](#snapshot-and-dump).
+The first read of existing MySQL rows that builds a MygramDB index. It runs automatically when `auto_initial_snapshot: true` or when a requested startup dump could not be restored; otherwise start it with `SYNC <table>`. It is a read from MySQL, not a file; see [Snapshot and dump](#snapshot-and-dump).
+
+### Initial load
+
+The startup phase in which every configured table gets its first data. The server opens its listeners first and loads in the background, one table at a time in configuration order, each with its own snapshot. A source failure is retried with a growing delay instead of stopping the process. Until a table has data, reads of it return error `6029`. See [Readiness](#readiness).
+
+### Readiness
+
+Whether the server can answer searches. `INFO` reports `readiness: ready` or `readiness: not_ready`, and `GET /health/ready` returns 200 or 503. A not-ready answer carries a `readiness_reason`. During the initial load it is `Initial load is in progress`, `Initial load failed and will be retried`, `Initial load failed and needs operator action`, or, when no automatic load is active, `Initial data has not been loaded`. An open port does not mean the data is loaded; check readiness.
 
 ## Search Index
 
@@ -65,7 +73,7 @@ The per-table store that maps DocIDs to MySQL primary keys and keeps filter-colu
 
 ### DocID
 
-MygramDB's internal numeric document ID. It differs from the MySQL primary key; search runs on DocIDs and returns the original primary key.
+MygramDB's internal numeric document ID. It differs from the MySQL primary key; search runs on DocIDs and returns the original primary key. DocIDs follow the order rows were indexed, so rows inserted out of primary-key order make the default sort do extra work until `SYNC` reassigns the IDs.
 
 ### Roaring bitmap
 
@@ -90,6 +98,14 @@ A configured alternate term that MygramDB adds to a query. Synonyms can broaden 
 ### SIMD
 
 Short for single instruction, multiple data. CPU vector instructions apply one operation to several values at once. CRoaring can use these instructions for bitmap operations when the build and CPU support them.
+
+### Query without search text
+
+A `SEARCH`, `COUNT` or `FACET` that has no search text before its first clause, such as `SEARCH articles FILTER category = 'science'`. It covers every indexed row, narrowed by `FILTER` and with `NOT` terms removed. It suits list pages and filtered counts, and it bypasses the query cache.
+
+### Presence filter
+
+A `FILTER <col> IS NULL` or `FILTER <col> IS NOT NULL` condition, which tests whether a row has a stored value for the column. A value that could not be converted to the column's filter type is not stored, so it counts as NULL.
 
 ### Facet
 

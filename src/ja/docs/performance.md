@@ -8,6 +8,7 @@ head:
 ---
 
 <script setup>
+import benchmark from '../../data/benchmark'
 import { VERIFY_ALL_PER_MILLION_GB } from '../../data/memory'
 </script>
 
@@ -23,7 +24,7 @@ import { VERIFY_ALL_PER_MILLION_GB } from '../../data/memory'
 
 ## パフォーマンス分析
 
-公開ベンチマークでの MySQL の InnoDB バッファプールヒット率は 99.9989% でした。実測した差は、MySQL が毎回ディスクを読んだためとは説明できません。MygramDB は検索インデックスをメモリに保持し、ドキュメント ID をポスティングリストに格納します。差はクエリ、データ、ソート、メモリ、同時実行数に左右されるため、上の計測条件と併せて評価してください。
+公開ベンチマークでの MySQL の InnoDB バッファプールヒット率は {{ benchmark.baseline.bufferPoolHitRatioPct }}% でした。実測した差は、MySQL が毎回ディスクを読んだためとは説明できません。MygramDB は検索インデックスをメモリに保持し、ドキュメント ID をポスティングリストに格納します。差はクエリ、データ、ソート、メモリ、同時実行数に左右されるため、上の計測条件と併せて評価してください。
 
 ## パフォーマンス特性
 
@@ -101,6 +102,26 @@ SEARCH articles tech FILTER status=1 FILTER category_id=5 LIMIT 100
 
 `SEARCH table term SORT id LIMIT 100` は、設定済みの主キーが `id` の場合にその値で並べ替えます。`SEARCH table term1 AND term2` は両方の語句の候補を交差します。`COUNT table term` は ID のページを返さず件数を返しますが、テキスト照合が有効な場合はそれも含めて検索処理を実行します。大きな `LIMIT` は返す ID が増えるため、応答処理も増えます。速度の順序を固定して考えず、実データで測定してください。
 
+**検索テキストなしのクエリ。** `SEARCH` と `COUNT` は検索テキストを省略できます。クエリはインデックス済みの全行を対象とし、`FILTER` 条件で絞り込みます。インデックスから直接処理されます。
+
+```mygram
+SEARCH articles FILTER status=1 FILTER deleted_at IS NULL LIMIT 20 OFFSET 40
+COUNT articles FILTER status=1 FILTER category_id>=5
+```
+
+このクエリはテキスト検索とテキスト照合を行わないため、検索テキストなしの `COUNT` は検索処理を通りません。既定の順序と主キーでの `SORT` では、ドキュメント ID が主キー順から外れているマッチだけを並べ替えてページを組み立てます。フィルタの評価では、等価、`IS NULL`、`IS NOT NULL` の条件をまずフィルタインデックスのビットマップで処理し、残った候補に範囲条件を適用します。このクエリはクエリキャッシュを使いません。
+
+計測は、インプロセスのベンチマーク `tests/server/list_query_benchmark_test.cpp` で行っています。Release ビルド、合成データ 200万行、Apple M5 Max で単独実行し、5回のうちの最小値です。
+
+| クエリ | 時間 |
+| --- | --- |
+| 検索テキストもフィルタもない `COUNT` | 0.02 ms |
+| 検索テキストなしで主キー順にページを取る `SEARCH`（計測した 3種類のフィルタ形状、オフセットは任意） | 0.1〜0.5 ms |
+| 数千行以下に絞る等価条件のあとに範囲条件を置いたクエリ | 約 0.1 ms 以下（候補 211 件と 3,870 件で 0.006〜0.1 ms） |
+| 基数の大きいカラムの約半分に及ぶ範囲条件（候補が 4096 件以上残る場合） | 約 25 ms |
+
+このベンチマークは検索処理をプロセス内で直接呼び出すため、ネットワーク、プロトコルの解析、レスポンスの整形は含みません。[ベンチマークのページ](/ja/benchmarks)にあるエンドツーエンドのレイテンシとは比較できません。
+
 ### 6. OPTIMIZE コマンドの使用
 
 `OPTIMIZE` は現在の密度に基づいてポスティングリストの形式を再構築します。
@@ -109,13 +130,13 @@ SEARCH articles tech FILTER status=1 FILTER category_id=5 LIMIT 100
 OPTIMIZE
 ```
 
-密度に応じてデルタエンコーディングのポスティングリストを Roaring ビットマップへ変換できます。メモリ使用量の変化はデータに依存します。実行前にインデックスサイズの約 2.1倍の空きメモリを確保してください。見積もりが空き容量を超える場合、`OPTIMIZE` は実行を拒否します。
+密度に応じてデルタエンコーディングのポスティングリストを Roaring ビットマップへ変換できます。メモリ使用量の変化はデータに依存します。実行前にインデックスサイズの約 2.3 倍の空きメモリを確保してください。内訳は、常駐インデックス、再構築後のコピー、10% のオーバーヘッド、語句のスナップショットで、さらに 10% の安全マージンを加えます。この見積もりが空き容量を超える場合、`OPTIMIZE` は実行を拒否します。
 
 ## 本番環境デプロイの推奨事項
 
 ### 1. メモリサイジング
 
-**容量の参考値:** [公開した v1.10.0 のベンチマーク](/ja/benchmarks)では、`verify_text: all` で 100万ドキュメントあたり約{{ VERIFY_ALL_PER_MILLION_GB }}GB の常駐メモリを使用しました。現行版は `verify_text: off` でもハイライト用の正規化テキストを保持するため、インデックスだけのメモリ構成にはなりません。実データで RSS を測定し、余裕分を確保してください。
+**容量の参考値:** [公開した v{{ benchmark.run.mygramdbVersion }} のベンチマーク](/ja/benchmarks)では、`verify_text: all` で 100万ドキュメントあたり約{{ VERIFY_ALL_PER_MILLION_GB }}GB の常駐メモリを使用しました。現行版は `verify_text: off` でもハイライト用の正規化テキストを保持するため、インデックスだけのメモリ構成にはなりません。実データで RSS を測定し、余裕分を確保してください。
 
 **計画時の目安（`verify_text: all` の場合）:**
 - 100万ドキュメント: 4GB 以上を計画し、8GB なら増加分の余裕を持たせられます
@@ -145,6 +166,9 @@ INFO
 | `total_requests` | 処理された総クエリ数 |
 | `connected_clients` | 現在のアクティブ接続数 |
 | `uptime_seconds` | サーバー稼働時間（秒） |
+| `readiness` | `ready` または `not_ready`。`GET /health/ready` と同じ判定 |
+| `data_initialized` | 設定した全テーブルに初期データがあれば `true` |
+| `readiness_reason` | `readiness` が `not_ready` のときだけ出力。例: `Initial load is in progress` |
 
 ### 4. バックアップ戦略
 
@@ -190,7 +214,7 @@ DUMP SAVE snapshot.dmp
    ```mygram
    OPTIMIZE
    ```
-   密なポスティングリストを Roaring ビットマップへ変換できます。再構築中はインデックスサイズの約 2.1倍の空きメモリが必要なため、事前に確認してください。
+   密なポスティングリストを Roaring ビットマップへ変換できます。再構築中はインデックスサイズの約 2.3 倍の空きメモリが必要なため、事前に確認してください。
 
 2. **roaring_threshold を調整:**
    ```yaml

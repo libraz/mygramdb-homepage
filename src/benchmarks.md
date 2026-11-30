@@ -7,9 +7,13 @@ head:
       content: MySQL FULLTEXT benchmark, MySQL search performance, full-text search benchmark, MygramDB performance
 ---
 
+<script setup>
+import benchmark from './data/benchmark'
+</script>
+
 # Benchmarks
 
-The tables and charts below are rendered from the measured benchmark snapshot. The run uses the same dataset and query cache setting for every result shown here.
+The tables and charts below are rendered from the benchmark snapshot measured on MygramDB v{{ benchmark.run.mygramdbVersion }}. The run uses the same dataset and query cache setting for every result shown here.
 
 ::: info Reproducible
 Run the benchmark in a clone of the [repository](https://github.com/libraz/mygram-db):
@@ -28,7 +32,7 @@ make bench-run
 make bench-down
 ```
 
-`bench-down` removes the benchmark containers and volumes. The benchmark Compose configuration disables MygramDB's query cache.
+`bench-up` pulls the `latest` MygramDB image, so a rerun can differ from the published snapshot's version. `bench-down` removes the benchmark containers and volumes. The benchmark Compose configuration disables MygramDB's query cache.
 :::
 
 <BenchmarkResults />

@@ -40,6 +40,7 @@ MygramDB targets one specific case: the system of record is already in MySQL or 
 - No cluster management
 - Language-agnostic n-gram tokenization with first-class multibyte UTF-8 support
 - BM25 relevance scoring, highlighting, fuzzy search, faceted aggregation, and synonym expansion
+- Filtered list pages and counts without search text, served from the index
 
 **Cons:**
 - Single node only (no distributed search)

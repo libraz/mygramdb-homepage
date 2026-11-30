@@ -7,9 +7,13 @@ head:
       content: MySQL FULLTEXT ベンチマーク, MySQL 検索 性能, 全文検索 ベンチマーク, MygramDB 性能
 ---
 
+<script setup>
+import benchmark from '../data/benchmark'
+</script>
+
 # ベンチマーク
 
-以下の表とグラフは、計測結果のスナップショットから表示しています。ここに載せる結果はすべて同じデータセット、同じクエリキャッシュ設定で計測しています。
+以下の表とグラフは、MygramDB v{{ benchmark.run.mygramdbVersion }} で計測した結果のスナップショットから表示しています。ここに載せる結果はすべて同じデータセット、同じクエリキャッシュ設定で計測しています。
 
 ::: info 再現可能
 [リポジトリ](https://github.com/libraz/mygram-db)をクローンして、次の順に実行します。
@@ -28,7 +32,7 @@ make bench-run
 make bench-down
 ```
 
-`bench-down` はベンチマーク用のコンテナとボリュームを削除します。ベンチマーク用 Compose 設定では MygramDB のクエリキャッシュを無効にしています。
+`bench-up` は MygramDB の `latest` イメージを取得するため、再実行した結果は公開しているスナップショットのバージョンと異なる場合があります。`bench-down` はベンチマーク用のコンテナとボリュームを削除します。ベンチマーク用 Compose 設定では MygramDB のクエリキャッシュを無効にしています。
 :::
 
 <BenchmarkResults />

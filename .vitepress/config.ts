@@ -1,7 +1,7 @@
 import { defineConfigWithTheme, type DefaultTheme } from 'vitepress'
 import { generateLlmsTxt, llmsDevPlugin, type LlmsLocale } from './llms'
 import mygramGrammar from './mygram.tmLanguage.mjs'
-import benchmark from '../src/data/benchmark-v1.10.0.json'
+import benchmark from '../src/data/benchmark'
 
 const siteUrl = 'https://mygramdb.libraz.net'
 const githubUrl = 'https://github.com/libraz/mygram-db'
@@ -378,6 +378,8 @@ export default defineConfigWithTheme<ThemeConfig>({
             {
               text: 'アップグレード',
               items: [
+                { text: 'v1.14 へのアップグレード', link: '/ja/docs/upgrade-v1.14' },
+                { text: 'v1.13 へのアップグレード', link: '/ja/docs/upgrade-v1.13' },
                 { text: 'v1.12 へのアップグレード', link: '/ja/docs/upgrade-v1.12' },
                 { text: 'v1.11 へのアップグレード', link: '/ja/docs/upgrade-v1.11' },
                 { text: 'v1.10 へのアップグレード', link: '/ja/docs/upgrade-v1.10' },
@@ -457,6 +459,8 @@ export default defineConfigWithTheme<ThemeConfig>({
         {
           text: 'Upgrading',
           items: [
+            { text: 'Upgrade to v1.14', link: '/docs/upgrade-v1.14' },
+            { text: 'Upgrade to v1.13', link: '/docs/upgrade-v1.13' },
             { text: 'Upgrade to v1.12', link: '/docs/upgrade-v1.12' },
             { text: 'Upgrade to v1.11', link: '/docs/upgrade-v1.11' },
             { text: 'Upgrade to v1.10', link: '/docs/upgrade-v1.10' },

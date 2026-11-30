@@ -4,6 +4,7 @@ description: MygramDB のよくある質問。アーキテクチャ、ベンチ�
 ---
 
 <script setup>
+import benchmark from '../data/benchmark'
 import { VERIFY_ALL_PER_MILLION_GB, PLANNING_10M_ALL_GB } from '../data/memory'
 </script>
 
@@ -17,7 +18,7 @@ GTID、binlog、N-gram、BM25、Roaring ビットマップなどの用語は[用
 
 ### MySQL FULLTEXT が遅いのはなぜですか？
 
-MySQL FULLTEXT の応答時間は、クエリ、データ、ソート、バッファプールの状態、同時実行数によって変わります。検索経路は[アーキテクチャ比較](/ja/why)を参照してください。公開ベンチマークのバッファプールヒット率は 99.9989% でした。測定された差は、クエリごとのディスク読み込みでは説明できません。
+MySQL FULLTEXT の応答時間は、クエリ、データ、ソート、バッファプールの状態、同時実行数によって変わります。検索経路は[アーキテクチャ比較](/ja/why)を参照してください。公開ベンチマークのバッファプールヒット率は {{ benchmark.baseline.bufferPoolHitRatioPct }}% でした。測定された差は、クエリごとのディスク読み込みでは説明できません。
 
 **解決策**: MygramDB は検索インデックスをメモリ上に保持します。現在のキャッシュ無効の実測値は[ベンチマーク](/ja/benchmarks)を参照してください。
 
@@ -47,7 +48,7 @@ MygramDB は MySQL または MariaDB の binlog を読み、検索インデッ�
 
 ### MygramDB に必要なメモリ量は？
 
-[公開した v1.10.0 のベンチマーク](/ja/benchmarks)では、`verify_text: all` で **100万ドキュメントあたり約{{ VERIFY_ALL_PER_MILLION_GB }}GB** の常駐メモリを計測しました。インデックス、保存テキスト、プロセスのオーバーヘッドを含みます。同種のドキュメントが 1000万件なら、単純な比例計算で余裕分を除き約{{ PLANNING_10M_ALL_GB }}GB です。現行版は `verify_text: off` でも、クエリ時にハイライトを指定できるよう正規化テキストを保持します。この設定は後段の照合を制御するため、インデックスだけの容量見積もりには使えません。実データで測定し、余裕分を確保してください。
+[公開した v{{ benchmark.run.mygramdbVersion }} のベンチマーク](/ja/benchmarks)では、`verify_text: all` で **100万ドキュメントあたり約{{ VERIFY_ALL_PER_MILLION_GB }}GB** の常駐メモリを計測しました。インデックス、保存テキスト、プロセスのオーバーヘッドを含みます。同種のドキュメントが 1000万件なら、単純な比例計算で余裕分を除き約{{ PLANNING_10M_ALL_GB }}GB です。現行版は `verify_text: off` でも、クエリ時にハイライトを指定できるよう正規化テキストを保持します。この設定は後段の照合を制御するため、インデックスだけの容量見積もりには使えません。実データで測定し、余裕分を確保してください。
 
 ::: warning メモリ不足時の挙動
 MygramDB はインメモリ検索エンジンです。データセットが利用可能 RAM を超えると、OS やコンテナ基盤の OOM によってプロセスが終了する可能性があります。本番ではダンプ領域とは別に、インデックス用 RAM と余裕分を確保してください。
@@ -73,7 +74,7 @@ MygramDB はインメモリ検索エンジンです。データセットが利�
 
 MygramDB はインデックスをノード間で分割しません。同じデータを持つフルレプリカをロードバランサーの背後に配置すれば読み取り容量を増やせますが、各インスタンスはインデックス全体を保持し、それぞれ異なる `REPLICATION_SERVER_ID` を含むレプリケーション設定が必要です。ready になったインスタンスにだけトラフィックを送ってください。1 ノードの RAM に収まらない場合は、元データを別々にインデックスするテーブルやインスタンスへ分け、アプリ側でクエリを振り分けたり結果を統合したりします。
 
-必要な容量はドキュメントの長さやフィルタによって変わります。公開ベンチマークでは `verify_text: all` で 100万件あたり約 3.1GB を使用しました。ノードのサイズは実データで測定し、インデックス構築や保守処理の余裕も確保してください。
+必要な容量はドキュメントの長さやフィルタによって変わります。公開ベンチマークでは `verify_text: all` で 100万件あたり約 {{ VERIFY_ALL_PER_MILLION_GB }}GB を使用しました。ノードのサイズは実データで測定し、インデックス構築や保守処理の余裕も確保してください。
 
 ### 複数テーブルを横断検索できますか？
 
@@ -168,7 +169,7 @@ WAL はありません。MygramDB はダンプによる永続化を採用して�
 
 | 設定 | デフォルト | 説明 |
 | --- | --- | --- |
-| `dump.interval_sec` | `0`（無効） | 自動保存の間隔（秒）。本番では 7200 を推奨します。 |
+| `dump.interval_sec` | `0`（無効） | 自動保存の間隔（秒、0〜86400）。 |
 | `dump.retain` | `3` | 保持するダンプの数。 |
 
 ### メモリがハードリミットに達するとどうなりますか？
@@ -212,10 +213,10 @@ MygramDB にはネイティブ TLS がありません。必要に応じてリバ
 | エンドポイント | 用途 | 応答 |
 | --- | --- | --- |
 | `GET /health/live` | Liveness プローブ | プロセスが稼働中なら 200 |
-| `GET /health/ready` | Readiness プローブ | `DUMP LOAD` 中、テーブル同期中、レプリケーションが利用できない場合、またはダンプ復元後の追いつきに失敗した場合は 503。準備完了なら 200 |
+| `GET /health/ready` | Readiness プローブ | 初期ロードが未完了（実行中、再試行待ち、失敗、未開始）の間、`DUMP LOAD` 中、テーブル同期中、レプリケーションが利用できない場合、またはダンプ復元後の追いつきに失敗した場合は 503。準備完了なら 200。原因は `reason` フィールドに出力されます |
 | `GET /health/detail` | 詳細ステータス | アップタイム、インデックス統計、メモリ。`api.admin_token` を設定している場合、レプリケーションの詳細には Bearer トークンが必要です |
 
-Prometheus メトリクスは `GET /metrics` で取得できます。Docker イメージは非 root ユーザー（UID 1000）で実行されます。
+Docker イメージのヘルスチェックは `/health/live` を確認するため、テーブルの読み込み中でもコンテナは healthy と表示されます。トラフィックの振り分けには `/health/ready` を使ってください。Prometheus メトリクスは `GET /metrics` で取得できます。Docker イメージは非 root ユーザー（UID 1000）で実行されます。
 
 ### どのようなメトリクスが取得できますか？
 
@@ -236,15 +237,15 @@ MygramDB は「既存の MySQL に検索レプリカを追加する」作業を�
 
 ### ベンチマークのハードウェア環境は？
 
-110万件の Wikipedia 記事（英語 100万件と日本語 10万件）でテストしました。MySQL 8.4.11 は Docker で実行し、MygramDB は `verify_text: all`（正規化文字列との部分文字列照合）、クエリキャッシュ無効で実行しています。Apple M5 Max ホスト（18 コア / 128 GiB）で Docker Desktop に 32 GiB を割り当て、コンテナからは 31.29 GiB が利用可能な状態で実行しました。各クエリはウォームアップ 5回のあと 200回計測しています。計測したクエリの件数は MySQL FULLTEXT と同じでしたが、すべてのクエリで同じ意味になることを示すものではありません。別のハードウェアやメモリ上限では絶対レイテンシが変わります。
+{{ (benchmark.run.datasetRows / 1e4).toLocaleString() }}万件の Wikipedia 記事（英語 100万件と日本語 10万件）でテストしました。MySQL {{ benchmark.run.mysqlVersion }} は Docker で実行し、MygramDB は `verify_text: all`（正規化文字列との部分文字列照合）、クエリキャッシュ無効で実行しています。{{ benchmark.run.host }} ホスト（{{ benchmark.run.hostCores }} コア / {{ benchmark.run.hostMemoryGiB }} GiB）で Docker Desktop に {{ benchmark.run.dockerMemoryGiB }} GiB を割り当て、コンテナからは {{ benchmark.run.containerMemoryGiB }} GiB が利用可能な状態で実行しました。各クエリはウォームアップ {{ benchmark.run.warmup }}回のあと {{ benchmark.run.iterations }}回計測しています。計測したクエリの件数は MySQL FULLTEXT と同じでしたが、すべてのクエリで同じ意味になることを示すものではありません。別のハードウェアやメモリ上限では絶対レイテンシが変わります。
 
 ### ベンチマークで MySQL 側の設定はチューニングしましたか？
 
-しています。`innodb_buffer_pool_size` を 8.0 GiB に設定し、FULLTEXT の作業セットが収まる状態で計測しました。実行中のバッファプールヒット率は 99.9989%、ディスク読み込みは 7,809回です。[ベンチマーク](/ja/benchmarks)の数値は、十分なメモリを与えたウォーム状態の FULLTEXT との比較です。
+しています。`innodb_buffer_pool_size` を {{ benchmark.baseline.innodbBufferPoolGiB.toFixed(1) }} GiB に設定し、FULLTEXT の作業セットが収まる状態で計測しました。実行中のバッファプールヒット率は {{ benchmark.baseline.bufferPoolHitRatioPct }}%、ディスク読み込みは {{ benchmark.baseline.diskReadsDuringRun.toLocaleString() }}回です。[ベンチマーク](/ja/benchmarks)の数値は、十分なメモリを与えたウォーム状態の FULLTEXT との比較です。
 
 ### MySQL はコールドキャッシュとウォームキャッシュのどちらでテストしましたか？
 
-ウォームです。実行中のバッファプールヒット率が 99.9989% なので、MySQL FULLTEXT はほぼメモリから読んでいます。同じ計測で MygramDB 側のクエリキャッシュは無効にしているため、MygramDB の数値はキャッシュヒットではなく検索エンジンの実処理を表します。どちらの設定も[ベンチマーク](/ja/benchmarks)に記載しています。
+ウォームです。実行中のバッファプールヒット率が {{ benchmark.baseline.bufferPoolHitRatioPct }}% なので、MySQL FULLTEXT はほぼメモリから読んでいます。同じ計測で MygramDB 側のクエリキャッシュは無効にしているため、MygramDB の数値はキャッシュヒットではなく検索エンジンの実処理を表します。どちらの設定も[ベンチマーク](/ja/benchmarks)に記載しています。
 
 ### なぜ Elasticsearch との実測比較がないのですか？
 
@@ -262,7 +263,7 @@ C++ を使うことで、ポスティングリスト、ビットマップ演算�
 
 ### MySQL FULLTEXT から MygramDB への移行方法は？
 
-MySQL はそのまま維持し、MygramDB を横に立てて、検索クエリだけルーティングします。既存行は初回 `SYNC` で読み込み、その後の変更は binlog で追従します。[クイックスタート](/ja/)または[比較 — 移行方法](/ja/comparison#移行方法)をご覧ください。
+MySQL はそのまま維持し、MygramDB を横に立てて、検索クエリだけルーティングします。既存行は `SYNC` または `replication.auto_initial_snapshot` で読み込み、その後の変更は binlog で追従します。[クイックスタート](/ja/)または[比較 — 移行方法](/ja/comparison#移行方法)をご覧ください。
 
 ---
 

@@ -7,13 +7,17 @@ head:
       content: MySQL FULLTEXT slow, why MySQL search is slow, MySQL FULLTEXT performance, MySQL search optimization
 ---
 
+<script setup>
+import benchmark from './data/benchmark'
+</script>
+
 # Why MySQL FULLTEXT is Slow
 
 MySQL FULLTEXT performance depends on the query, data, memory, and concurrency. The published benchmark compares it with MygramDB on the same dataset.
 
 ## The Problem
 
-MySQL serves FULLTEXT queries through its SQL execution path and InnoDB buffer pool. MygramDB maintains a separate search index in memory. The measured MySQL buffer-pool hit ratio was 99.9989%, so the benchmark does not show a disk read for every query.
+MySQL serves FULLTEXT queries through its SQL execution path and InnoDB buffer pool. MygramDB maintains a separate search index in memory. The measured MySQL buffer-pool hit ratio was {{ benchmark.baseline.bufferPoolHitRatioPct }}%, so the benchmark does not show a disk read for every query.
 
 <DocDiagram name="query-path-comparison" alt="MySQL searches a FULLTEXT index through its buffer pool and SQL execution path; MygramDB searches adaptive posting lists in memory and optionally verifies candidate text." />
 
@@ -48,6 +52,10 @@ The search index and stored document data are held in memory. A search does not 
 ### SIMD-Accelerated Operations
 
 Roaring bitmap operations can use SIMD instructions where the build and CPU support them.
+
+### Lists and Counts Without Search Text
+
+`SEARCH` and `COUNT` can omit the search text. A filtered list page or count is then served from the index rather than by a query against MySQL.
 
 ### Real-time MySQL / MariaDB Sync
 
